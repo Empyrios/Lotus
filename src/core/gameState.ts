@@ -1,0 +1,929 @@
+import { EventBus } from './events';
+import { hashString, SeededRNG } from './rng';
+import {
+  AUTOSAVE_SLOT,
+  loadFromSlot,
+  SAVE_VERSION,
+  saveToSlot,
+} from './save';
+import type {
+  Attributes,
+  EquipSlot,
+  GameEvents,
+  GameState,
+  PathId,
+  PlayerState,
+  RegionId,
+  WeatherType,
+} from './types';
+import { ENEMY_MAP, ENEMIES } from '../data/enemies';
+import { getItemDef } from '../data/items';
+import { ALL_PATH_IDS } from '../data/paths';
+import { getNextRealm, getRealmDef } from '../data/realms';
+import { REGIONS } from '../data/regions';
+import { getTechniqueDef } from '../data/techniques';
+import { BACKGROUND_MAP, CONSTITUTION_MAP } from '../data/traits';
+import {
+  addItemToPlayer,
+  buildEnemyCombatant,
+  buildNpcCombatant,
+  createCombat,
+  resolveCombatRewards,
+  stepCombatTurn,
+  type PlayerCombatAction,
+} from '../systems/combat';
+import {
+  applyMajorBreakthroughSuccess,
+  computePlayerStats,
+  evaluateBreakthrough,
+  performMeditation,
+  syncPlayerDerivedStats,
+} from '../systems/cultivation';
+import { craftRecipe, enhanceEquipment } from '../systems/crafting';
+import {
+  appraiseItem,
+  buyMarketItem,
+  buyRumour,
+  closeCurrentAuctionLot,
+  placeAuctionBid,
+  sellInventoryItem,
+  startRegionalAuction,
+} from '../systems/economy';
+import { applyEncounterChoice, openEncounter, selectRandomEncounter } from '../systems/encounters';
+import {
+  acceptMission,
+  buildInitialFactions,
+  foundPlayerSect,
+  joinFaction,
+  leaveFaction,
+  promotePlayerRank,
+  redeemFactionStore,
+  refreshSectMissions,
+  simulateFactionPolitics,
+  turnInMission,
+} from '../systems/factions';
+import { advanceInnerGrotto, setGrottoTimeDilation, upgradeGrottoFeature } from '../systems/grotto';
+import { generateInitialNpcs, simulateLivingWorld } from '../systems/npcSim';
+import { findPath, type GridPoint } from '../systems/pathfinding';
+import { generateWorld, getTile, revealFogAround } from '../systems/worldGen';
+
+export interface NewCharacterConfig {
+  name: string;
+  gender: 'male' | 'female';
+  backgroundId: string;
+  spiritRootId: string;
+  constitutionId: string;
+  primaryPath: PathId;
+  seedLabel: string;
+}
+
+export class GameEngine {
+  state: GameState | null = null;
+  readonly events = new EventBus<GameEvents>();
+  private rng = new SeededRNG(1337);
+
+  get currentState(): GameState {
+    if (!this.state) throw new Error('Game not started yet.');
+    return this.state;
+  }
+
+  private emitState(): void {
+    if (!this.state) return;
+    this.state.rngState = this.rng.getState();
+    this.events.emit('state:changed', this.state);
+  }
+
+  private toast(text: string, tone: 'info' | 'good' | 'warn' | 'danger' = 'info'): void {
+    this.events.emit('toast', { text, tone });
+  }
+
+  autosave(): void {
+    if (!this.state || !this.state.settings.autosave) return;
+    this.state.rngState = this.rng.getState();
+    const meta = saveToSlot(this.state, AUTOSAVE_SLOT);
+    if (meta) this.events.emit('save:completed', meta);
+  }
+
+  saveSlot(slot: string): boolean {
+    if (!this.state) return false;
+    this.state.rngState = this.rng.getState();
+    const meta = saveToSlot(this.state, slot);
+    if (meta) {
+      this.events.emit('save:completed', meta);
+      this.toast(`Saved to ${slot}.`, 'good');
+      return true;
+    }
+    return false;
+  }
+
+  loadSlot(slot: string): boolean {
+    const loaded = loadFromSlot(slot);
+    if (!loaded) return false;
+    this.state = loaded;
+    this.rng.setState(loaded.rngState || loaded.seed);
+    this.emitState();
+    this.toast(`Loaded ${loaded.player.name}'s journey.`, 'good');
+    return true;
+  }
+
+  loadStateDirect(state: GameState): void {
+    this.state = state;
+    this.rng.setState(state.rngState || state.seed);
+    this.emitState();
+  }
+
+  newGame(cfg: NewCharacterConfig): GameState {
+    const seedLabel = cfg.seedLabel.trim() || `LOTUS-${Math.floor(Math.random() * 99999)}`;
+    const seed = hashString(seedLabel);
+    this.rng = new SeededRNG(seed);
+
+    const bg = BACKGROUND_MAP[cfg.backgroundId] ?? BACKGROUND_MAP['village_orphan']!;
+    const cons = CONSTITUTION_MAP[cfg.constitutionId] ?? CONSTITUTION_MAP['ordinary_vessel']!;
+    const world = generateWorld(seed);
+    const factions = buildInitialFactions(world.pois);
+    const npcs = generateInitialNpcs(seed, world.pois, 48);
+
+    // Assign faction leaders & member rosters
+    for (const npc of npcs) {
+      if (npc.factionId && factions[npc.factionId]) {
+        const fac = factions[npc.factionId]!;
+        fac.memberNpcIds.push(npc.id);
+        if (npc.rank === 'sect_master') {
+          fac.leaderNpcId = npc.id;
+        }
+      }
+    }
+
+    // Spawn player at safe village/city inside starting region
+    const spawnPoi =
+      world.pois.find((p) => p.region === bg.startingRegion && (p.kind === 'village' || p.kind === 'city')) ??
+      world.pois.find((p) => p.region === bg.startingRegion) ??
+      world.pois[0]!;
+
+    const baseAttrs: Attributes = {
+      strength: 8 + (bg.attrBonus.strength ?? 0) + (cons.attrBonus.strength ?? 0),
+      agility: 8 + (bg.attrBonus.agility ?? 0) + (cons.attrBonus.agility ?? 0),
+      endurance: 8 + (bg.attrBonus.endurance ?? 0) + (cons.attrBonus.endurance ?? 0),
+      spirit: 8 + (bg.attrBonus.spirit ?? 0) + (cons.attrBonus.spirit ?? 0),
+      wisdom: 8 + (bg.attrBonus.wisdom ?? 0) + (cons.attrBonus.wisdom ?? 0),
+      charisma: 8 + (bg.attrBonus.charisma ?? 0) + (cons.attrBonus.charisma ?? 0),
+      luck: 8 + (bg.attrBonus.luck ?? 0) + (cons.attrBonus.luck ?? 0),
+    };
+
+    const pathMastery = Object.fromEntries(ALL_PATH_IDS.map((p) => [p, 0])) as Record<PathId, number>;
+    pathMastery[cfg.primaryPath] = 10;
+
+    const player: PlayerState = {
+      name: cfg.name.trim() || 'Lin Fan',
+      gender: cfg.gender,
+      backgroundId: bg.id,
+      spiritRootId: cfg.spiritRootId,
+      constitutionId: cons.id,
+      alignment: bg.alignment,
+      realm: 'mortal',
+      substage: 0,
+      qiProgress: 12,
+      foundation: 84,
+      stability: 86,
+      daoPoints: 4,
+      pathMastery,
+      primaryPath: cfg.primaryPath,
+      secondaryPath: null,
+      ageDays: bg.startingAge * 360,
+      maxLifespanYears: Math.max(45, 75 + (cons.lifespanBonus ?? 0)),
+      hp: 160,
+      maxHp: 160,
+      qi: 100,
+      maxQi: 100,
+      soul: 90,
+      maxSoul: 90,
+      attributes: baseAttrs,
+      spiritStones: bg.startingStones,
+      immortalStones: 0,
+      karma: bg.karmaBonus,
+      fame: bg.fameBonus,
+      concealedRealm: false,
+      x: spawnPoi.x,
+      y: spawnPoi.y,
+      region: spawnPoi.region,
+      factionId: bg.startingFaction ?? null,
+      inventory: [],
+      equipment: { weapon: null, armor: null, artifact: null, robe: null, talisman: null },
+      knownTechniques: [...bg.startingTechniques],
+      equippedTechniques: bg.startingTechniques.filter((t) => getTechniqueDef(t)?.kind !== 'passive').slice(0, 6),
+      passiveTechniques: bg.startingTechniques.filter((t) => getTechniqueDef(t)?.kind === 'passive').slice(0, 4),
+      injuries: [],
+      titles: ['untested_mortal'],
+      activeTitleId: 'untested_mortal',
+      flags: {},
+      completedEncounters: [],
+      kills: 0,
+      chronicle: [`Year 1: ${cfg.name.trim() || 'Lin Fan'} began the cultivation journey at ${spawnPoi.name}. ${bg.hook}`],
+      activeMission: null,
+      grotto: {
+        unlocked: false,
+        name: 'Dormant Aperture',
+        grade: 1,
+        immortalEssence: 0,
+        qiDensity: 2.0,
+        timeDilation: 2,
+        spiritVeins: 1,
+        herbPlots: 1,
+        beastPens: 1,
+        formationLevel: 1,
+        daysUntilCalamity: 1800,
+        calamityCount: 0,
+        stability: 90,
+        productionLog: [],
+      },
+    };
+
+    const weather = Object.fromEntries(
+      REGIONS.map((r) => [r.id, this.rng.pick(r.weathers)]),
+    ) as Record<RegionId, WeatherType>;
+
+    this.state = {
+      version: SAVE_VERSION,
+      seed,
+      seedLabel,
+      day: 0,
+      weather,
+      mapWidth: world.width,
+      mapHeight: world.height,
+      tiles: world.tiles,
+      pois: world.pois,
+      player,
+      npcs,
+      factions,
+      history: [
+        {
+          id: 'hist_0_start',
+          day: 0,
+          category: 'player',
+          region: spawnPoi.region,
+          text: `The Nine-Petal Continent turns another season. ${player.name} sets foot upon ${spawnPoi.name}.`,
+        },
+      ],
+      rumours: [
+        {
+          id: 'rum_init_1',
+          day: 0,
+          title: 'Secret Realm Cycles',
+          text: 'Ancient pocket realms across the continent open on fixed multi-year cycles. Check the World Map regularly.',
+          accuracy: 'true',
+          verified: true,
+        },
+      ],
+      activeEncounter: null,
+      activeCombat: null,
+      activeAuction: null,
+      availableMissions: [],
+      nextAuctionDay: 90,
+      lastSimDay: 0,
+      rngState: this.rng.getState(),
+      uidCounter: 1,
+      settings: { textSize: 'normal', animations: true, autosave: true },
+    };
+
+    // Add starting items & auto-equip gear
+    for (const si of bg.startingItems) {
+      const def = getItemDef(si.itemId);
+      addItemToPlayer(this.state, si.itemId, si.qty, !def?.unidentifiedByDefault);
+      if (def?.slot && !player.equipment[def.slot]) {
+        const added = player.inventory[player.inventory.length - 1];
+        if (added && added.identified) player.equipment[def.slot] = added.uid;
+      }
+    }
+
+    if (player.factionId && factions[player.factionId]) {
+      factions[player.factionId]!.playerRank = 'outer_disciple';
+      factions[player.factionId]!.playerContribution = 30;
+      refreshSectMissions(this.state, this.rng);
+    }
+
+    syncPlayerDerivedStats(player, false);
+    player.hp = player.maxHp;
+    player.qi = player.maxQi;
+    player.soul = player.maxSoul;
+
+    revealFogAround(this.state.tiles, this.state.pois, player.x, player.y, 7, world.width, world.height);
+    this.autosave();
+    this.emitState();
+    return this.state;
+  }
+
+  /** Advances world time, updates aging/injuries/weather, grotto, NPCs, and faction politics. */
+  advanceTime(days: number): void {
+    const s = this.currentState;
+    const safeDays = Math.max(0, Math.floor(days));
+    if (safeDays <= 0) return;
+
+    s.day += safeDays;
+    s.player.ageDays += safeDays;
+
+    // Heal injuries over time
+    s.player.injuries = s.player.injuries
+      .map((inj) => ({ ...inj, daysToHeal: inj.daysToHeal - safeDays }))
+      .filter((inj) => inj.daysToHeal > 0);
+
+    // Shift weather periodically
+    if (Math.floor(s.day / 15) !== Math.floor(s.lastSimDay / 15)) {
+      for (const r of REGIONS) {
+        if (this.rng.chance(0.45)) {
+          s.weather[r.id] = this.rng.pick(r.weathers);
+        }
+      }
+    }
+
+    simulateLivingWorld(s, safeDays, this.rng);
+    simulateFactionPolitics(s, safeDays, this.rng);
+    const gSummary = advanceInnerGrotto(s, safeDays);
+    if (gSummary.calamityReady) {
+      this.toast('Earthly Calamity imminent inside your Inner Grotto!', 'danger');
+    }
+
+    // Complete cultivation mission if active
+    if (s.player.activeMission?.kind === 'cultivate' && safeDays >= 10) {
+      s.player.activeMission.completed = true;
+    }
+
+    s.lastSimDay = s.day;
+    syncPlayerDerivedStats(s.player, false);
+  }
+
+  moveToTile(gx: number, gy: number): { moved: boolean; path: GridPoint[] } {
+    const s = this.currentState;
+    if (s.activeCombat || s.activeEncounter) return { moved: false, path: [] };
+    const realm = getRealmDef(s.player.realm);
+    const path = findPath(
+      s.tiles,
+      { x: s.player.x, y: s.player.y },
+      { x: gx, y: gy },
+      {
+        canFly: realm.canFly,
+        primaryPath: s.player.primaryPath,
+        secondaryPath: s.player.secondaryPath,
+      },
+      s.mapWidth,
+      s.mapHeight,
+    );
+    if (path.length === 0) return { moved: false, path: [] };
+
+    const dest = path[path.length - 1]!;
+    const travelDays = Math.max(1, Math.ceil(path.length * (realm.canFly ? 0.5 : 1)));
+    s.player.x = dest.x;
+    s.player.y = dest.y;
+    const tile = getTile(s.tiles, dest.x, dest.y, s.mapWidth, s.mapHeight);
+    if (tile) {
+      s.player.region = tile.region;
+    }
+    const vision = realm.canFly ? 9 : 7;
+    revealFogAround(s.tiles, s.pois, dest.x, dest.y, vision, s.mapWidth, s.mapHeight);
+    this.advanceTime(travelDays);
+
+    this.events.emit('player:moved', { x: dest.x, y: dest.y, path });
+
+    // Small chance of organic encounter on longer walks
+    if (path.length >= 4 && this.rng.chance(0.28)) {
+      const enc = selectRandomEncounter(s, this.rng);
+      if (enc) {
+        const active = openEncounter(s, enc, this.rng, tile?.poiId);
+        this.events.emit('encounter:opened', active);
+      }
+    }
+
+    this.autosave();
+    this.emitState();
+    return { moved: true, path };
+  }
+
+  fastTravelToPoi(poiId: string): boolean {
+    const s = this.currentState;
+    const poi = s.pois.find((p) => p.id === poiId);
+    if (!poi || !poi.discovered) return false;
+    const dist = Math.hypot(poi.x - s.player.x, poi.y - s.player.y);
+    const travelDays = Math.max(1, Math.round(dist * (getRealmDef(s.player.realm).canFly ? 0.45 : 0.9)));
+    s.player.x = poi.x;
+    s.player.y = poi.y;
+    s.player.region = poi.region;
+    revealFogAround(s.tiles, s.pois, poi.x, poi.y, 8, s.mapWidth, s.mapHeight);
+    this.advanceTime(travelDays);
+    this.events.emit('player:moved', { x: poi.x, y: poi.y, path: [{ x: poi.x, y: poi.y }] });
+    this.toast(`Traveled to ${poi.name} (${travelDays}d).`, 'info');
+    this.autosave();
+    this.emitState();
+    return true;
+  }
+
+  exploreHere(): void {
+    const s = this.currentState;
+    if (s.activeCombat || s.activeEncounter) return;
+    const tile = getTile(s.tiles, s.player.x, s.player.y, s.mapWidth, s.mapHeight);
+    const poi = tile?.poiId ? s.pois.find((p) => p.id === tile.poiId) : undefined;
+    this.advanceTime(2);
+
+    // Harvest resources if standing on a resource node / rich tile
+    if (poi && poi.resourceItemIds.length > 0 && this.rng.chance(0.55)) {
+      const itemId = this.rng.pick(poi.resourceItemIds);
+      const qty = this.rng.int(1, 2);
+      addItemToPlayer(s, itemId, qty, true);
+      const def = getItemDef(itemId);
+      this.toast(`Gathered ${qty}× ${def?.name ?? itemId} around ${poi.name}.`, 'good');
+      if (tile) tile.resourceRichness = Math.max(0, tile.resourceRichness - 15);
+      this.emitState();
+      return;
+    }
+
+    const enc = selectRandomEncounter(s, this.rng);
+    if (enc) {
+      const active = openEncounter(s, enc, this.rng, poi?.id);
+      this.events.emit('encounter:opened', active);
+      this.emitState();
+      return;
+    }
+
+    // Fallback region combat
+    const pool = ENEMIES.filter(
+      (e) => e.kind !== 'tribulation' && (!e.regions || e.regions.includes(s.player.region)),
+    );
+    const enemy = pool.length > 0 ? this.rng.pick(pool) : ENEMIES[0]!;
+    s.activeCombat = createCombat(s, buildEnemyCombatant(enemy), 'normal');
+    this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+  }
+
+  meditate(days: number, mode: 'balanced' | 'push' | 'purify' = 'balanced'): string {
+    const s = this.currentState;
+    const res = performMeditation(s, days, this.rng, mode);
+    this.advanceTime(days);
+    this.toast(res.message, res.deviationTriggered ? 'danger' : 'good');
+    this.autosave();
+    this.emitState();
+    return res.message;
+  }
+
+  attemptBreakthrough(): string {
+    const s = this.currentState;
+    const p = s.player;
+    const check = evaluateBreakthrough(p);
+    if (!check.ready) {
+      const msg = check.reasons[0] ?? 'Not ready to break through.';
+      this.toast(msg, 'warn');
+      return msg;
+    }
+
+    // Minor substage breakthrough
+    if (!check.isMajor) {
+      if (this.rng.chance(check.successChance)) {
+        p.substage = (p.substage + 1) as 0 | 1 | 2 | 3;
+        p.qiProgress = 0;
+        syncPlayerDerivedStats(p, true);
+        p.hp = p.maxHp;
+        p.qi = p.maxQi;
+        const msg = `Advanced to ${check.nextLabel}!`;
+        this.toast(msg, 'good');
+        this.autosave();
+        this.emitState();
+        return msg;
+      } else {
+        p.qiProgress = Math.max(40, p.qiProgress - 22);
+        p.stability = Math.max(20, p.stability - 12);
+        const msg = 'Substage breakthrough faltered — Qi rebounded! Stabilize and try again.';
+        this.toast(msg, 'danger');
+        this.emitState();
+        return msg;
+      }
+    }
+
+    // Major realm breakthrough
+    const nextRealm = getNextRealm(p.realm);
+    if (!nextRealm) return 'Already at peak realm.';
+    p.spiritStones -= check.stoneCost;
+
+    if (check.requiresTribulation) {
+      const tribEnemyId =
+        nextRealm.index <= 3
+          ? 'tribulation_spark'
+          : nextRealm.index === 4
+            ? 'tribulation_fire'
+            : nextRealm.index === 5
+              ? 'tribulation_heart'
+              : 'tribulation_immortal';
+      const eDef = ENEMY_MAP[tribEnemyId]!;
+      const scale = Math.max(0.75, 0.78 + (nextRealm.index - 3) * 0.14);
+      s.activeCombat = createCombat(
+        s,
+        buildEnemyCombatant(eDef, scale),
+        'tribulation',
+        1,
+        nextRealm.tribulationWaves,
+      );
+      this.events.emit('combat:opened', s.activeCombat);
+      this.emitState();
+      return `Heavenly Tribulation descends! Survive ${nextRealm.tribulationWaves} waves to enter ${nextRealm.name}.`;
+    }
+
+    if (this.rng.chance(check.successChance)) {
+      const msg = applyMajorBreakthroughSuccess(s, nextRealm.id);
+      this.toast(msg, 'good');
+      this.autosave();
+      this.emitState();
+      return msg;
+    } else {
+      p.qiProgress = 60;
+      p.foundation = Math.max(30, p.foundation - 10);
+      p.stability = Math.max(20, p.stability - 14);
+      const msg = `Breakthrough to ${nextRealm.name} failed! Foundation shaken (-10).`;
+      this.toast(msg, 'danger');
+      this.emitState();
+      return msg;
+    }
+  }
+
+  triggerGrottoCalamity(): void {
+    const s = this.currentState;
+    if (!s.player.grotto.unlocked) return;
+    const eDef = ENEMY_MAP['tribulation_calamity_earth']!;
+    const scale = 0.8 + s.player.grotto.calamityCount * 0.12;
+    s.activeCombat = createCombat(s, buildEnemyCombatant(eDef, scale), 'tribulation', 1, 1);
+    s.player.grotto.daysUntilCalamity = 1800;
+    s.player.grotto.calamityCount += 1;
+    this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+  }
+
+  chooseEncounterOption(choiceId: string): void {
+    const s = this.currentState;
+    if (!s.activeEncounter) return;
+    const result = applyEncounterChoice(s, choiceId, this.rng);
+    if (result.outcome.advanceDays) this.advanceTime(result.outcome.advanceDays);
+    if (result.combatStarted && s.activeCombat) {
+      s.activeEncounter = null;
+      this.events.emit('combat:opened', s.activeCombat);
+    }
+    this.autosave();
+    this.emitState();
+  }
+
+  closeEncounter(): void {
+    if (!this.state) return;
+    this.state.activeEncounter = null;
+    this.emitState();
+  }
+
+  combatAction(action: PlayerCombatAction): void {
+    const s = this.currentState;
+    if (!s.activeCombat) return;
+    stepCombatTurn(s, action, this.rng);
+    if (s.activeCombat.result !== 'ongoing') {
+      // Handle multi-wave Heavenly Tribulation progression
+      if (s.activeCombat.kind === 'tribulation' && s.activeCombat.result === 'victory') {
+        const wave = s.activeCombat.tribulationWave ?? 1;
+        const total = s.activeCombat.tribulationTotalWaves ?? 1;
+        if (wave < total) {
+          const nextWaveEnemy = buildEnemyCombatant(
+            ENEMY_MAP[s.activeCombat.enemy.enemyDefId ?? 'tribulation_spark']!,
+            1 + wave * 0.12,
+          );
+          s.activeCombat = createCombat(s, nextWaveEnemy, 'tribulation', wave + 1, total);
+          this.toast(`Wave ${wave} weathered! Wave ${wave + 1}/${total} descends!`, 'warn');
+          this.events.emit('combat:updated', s.activeCombat);
+          this.emitState();
+          return;
+        }
+        const nextRealm = getNextRealm(s.player.realm);
+        if (nextRealm) {
+          const msg = applyMajorBreakthroughSuccess(s, nextRealm.id);
+          s.activeCombat.rewardsSummary = [msg];
+        } else {
+          s.activeCombat.rewardsSummary = ['You crushed the Earthly Calamity and stabilized your Inner Grotto!'];
+          s.player.grotto.stability = Math.min(100, s.player.grotto.stability + 20);
+        }
+      } else {
+        resolveCombatRewards(s, s.activeCombat, this.rng);
+      }
+      this.events.emit('combat:updated', s.activeCombat);
+      this.autosave();
+      this.emitState();
+      return;
+    }
+    this.events.emit('combat:updated', s.activeCombat);
+    this.emitState();
+  }
+
+  closeCombat(): void {
+    if (!this.state || !this.state.activeCombat) return;
+    const finished = this.state.activeCombat;
+    this.state.activeCombat = null;
+    this.events.emit('combat:closed', finished);
+    this.emitState();
+  }
+
+  useItem(uid: string): { ok: boolean; message: string } {
+    const s = this.currentState;
+    const idx = s.player.inventory.findIndex((i) => i.uid === uid);
+    if (idx < 0) return { ok: false, message: 'Item not found.' };
+    const inv = s.player.inventory[idx]!;
+    const def = getItemDef(inv.itemId);
+    if (!def) return { ok: false, message: 'Unknown item.' };
+    if (!inv.identified) return { ok: false, message: 'Appraise this item first.' };
+
+    // Equip gear
+    if (def.slot) {
+      const slot: EquipSlot = def.slot;
+      s.player.equipment[slot] = s.player.equipment[slot] === uid ? null : uid;
+      syncPlayerDerivedStats(s.player, false);
+      const equipped = s.player.equipment[slot] === uid;
+      const msg = equipped ? `Equipped ${def.name}.` : `Unequipped ${def.name}.`;
+      this.toast(msg, 'info');
+      this.emitState();
+      return { ok: true, message: msg };
+    }
+
+    const eff = def.effect;
+    if (!eff) return { ok: false, message: 'Cannot use this item directly.' };
+
+    const qMult =
+      inv.quality === 'perfect' ? 1.45 : inv.quality === 'pure' ? 1.2 : inv.quality === 'impure' ? 0.78 : 1;
+
+    if (eff.teachTechniqueId) {
+      const t = getTechniqueDef(eff.teachTechniqueId);
+      if (!t) return { ok: false, message: 'Corrupted manual.' };
+      if (s.player.knownTechniques.includes(t.id)) {
+        return { ok: false, message: `You already know [${t.name}].` };
+      }
+      s.player.knownTechniques.push(t.id);
+      if (t.kind === 'passive' && s.player.passiveTechniques.length < 4) {
+        s.player.passiveTechniques.push(t.id);
+      } else if (t.kind !== 'passive' && s.player.equippedTechniques.length < 6) {
+        s.player.equippedTechniques.push(t.id);
+      }
+      s.player.pathMastery[t.path] = Math.min(100, (s.player.pathMastery[t.path] ?? 0) + 4);
+      s.player.inventory.splice(idx, 1);
+      syncPlayerDerivedStats(s.player, false);
+      const msg = `Comprehended [${t.name}] (${t.path.toUpperCase()} path)!`;
+      this.toast(msg, 'good');
+      this.emitState();
+      return { ok: true, message: msg };
+    }
+
+    if (eff.healHp) s.player.hp = Math.min(s.player.maxHp, s.player.hp + Math.round(eff.healHp * qMult));
+    if (eff.healQi) s.player.qi = Math.min(s.player.maxQi, s.player.qi + Math.round(eff.healQi * qMult));
+    if (eff.healSoul) s.player.soul = Math.min(s.player.maxSoul, s.player.soul + Math.round(eff.healSoul * qMult));
+    if (eff.grantQi) s.player.qiProgress = Math.min(100, s.player.qiProgress + eff.grantQi * qMult);
+    if (eff.repairFoundation) s.player.foundation = Math.min(100, s.player.foundation + Math.round(eff.repairFoundation * qMult));
+    if (eff.stabilizeQi) s.player.stability = Math.min(100, s.player.stability + Math.round(eff.stabilizeQi * qMult));
+    if (eff.stabilityPenalty) s.player.stability = Math.max(0, s.player.stability - eff.stabilityPenalty);
+    if (eff.addLifespanYears) s.player.maxLifespanYears += Math.round(eff.addLifespanYears * qMult);
+    if (eff.addDao) s.player.daoPoints += eff.addDao * qMult;
+    if (eff.cureInjury) s.player.injuries = [];
+    if (eff.grantImmortalEssence) s.player.grotto.immortalEssence += eff.grantImmortalEssence;
+    if (eff.attrPermanent) {
+      for (const [k, v] of Object.entries(eff.attrPermanent)) {
+        if (v) s.player.attributes[k as keyof Attributes] += v;
+      }
+    }
+    if (eff.rumourRegion) {
+      const r = buyRumour(s, this.rng);
+      if (!r.ok) {
+        s.rumours.unshift({
+          id: `rum_slip_${s.day}`,
+          day: s.day,
+          title: 'Decoded Slip',
+          text: `Ancient veins whisper inside ${eff.rumourRegion}. Keep watch for shifting secret realms.`,
+          region: eff.rumourRegion,
+          accuracy: 'half_true',
+          verified: false,
+        });
+      }
+    }
+
+    inv.qty -= 1;
+    if (inv.qty <= 0) s.player.inventory.splice(idx, 1);
+    syncPlayerDerivedStats(s.player, false);
+    const msg = `Used ${def.name}.`;
+    this.toast(msg, 'good');
+    this.emitState();
+    return { ok: true, message: msg };
+  }
+
+  toggleTechniqueSlot(techId: string): void {
+    const p = this.currentState.player;
+    const def = getTechniqueDef(techId);
+    if (!def || !p.knownTechniques.includes(techId)) return;
+    if (def.kind === 'passive') {
+      if (p.passiveTechniques.includes(techId)) {
+        p.passiveTechniques = p.passiveTechniques.filter((t) => t !== techId);
+      } else if (p.passiveTechniques.length < 4) {
+        p.passiveTechniques.push(techId);
+      }
+    } else {
+      if (p.equippedTechniques.includes(techId)) {
+        p.equippedTechniques = p.equippedTechniques.filter((t) => t !== techId);
+      } else if (p.equippedTechniques.length < 6) {
+        p.equippedTechniques.push(techId);
+      }
+    }
+    syncPlayerDerivedStats(p, false);
+    this.emitState();
+  }
+
+  interactNpc(
+    npcId: string,
+    action: 'talk' | 'gift' | 'spar' | 'ambush' | 'rumour',
+  ): string {
+    const s = this.currentState;
+    const npc = s.npcs.find((n) => n.id === npcId && n.alive);
+    if (!npc) return 'Cultivator is no longer among the living.';
+    npc.metPlayer = true;
+    npc.lastSeenDay = s.day;
+    const rel = npc.relationships['player'] ?? {
+      targetId: 'player',
+      affinity: 0,
+      trust: 30,
+      grudge: 0,
+      tag: 'stranger',
+    };
+    npc.relationships['player'] = rel;
+
+    if (action === 'talk') {
+      rel.affinity = Math.min(100, rel.affinity + 4);
+      if (rel.affinity >= 35) rel.tag = 'friend';
+      else if (rel.affinity > 0 && rel.tag === 'stranger') rel.tag = 'acquaintance';
+      const msg = `${npc.name} nods coolly: "Strength decides courtesy in this continent." (Affinity +4)`;
+      this.toast(msg, 'info');
+      this.emitState();
+      return msg;
+    }
+    if (action === 'gift') {
+      if (s.player.spiritStones < 30) {
+        const msg = 'Need 30 spirit stones to offer a respectable gift.';
+        this.toast(msg, 'warn');
+        return msg;
+      }
+      s.player.spiritStones -= 30;
+      npc.spiritStones += 30;
+      rel.affinity = Math.min(100, rel.affinity + 14);
+      if (rel.affinity >= 35) rel.tag = 'friend';
+      const msg = `Gifted 30 spirit stones to ${npc.name}. (+14 affinity)`;
+      this.toast(msg, 'good');
+      this.emitState();
+      return msg;
+    }
+    if (action === 'rumour') {
+      if (rel.affinity < 10 && s.player.spiritStones < 20) {
+        const msg = 'They refuse to speak freely without goodwill or 20 spirit stones.';
+        this.toast(msg, 'warn');
+        return msg;
+      }
+      if (rel.affinity < 10) s.player.spiritStones -= 20;
+      const r = `${npc.name} mentions pursuing goals in ${npc.lastKnownRegion} and warns about competing elders.`;
+      s.rumours.unshift({
+        id: `rum_npc_${s.day}_${npc.id}`,
+        day: s.day,
+        title: `Word from ${npc.name}`,
+        text: r,
+        region: npc.lastKnownRegion,
+        npcId: npc.id,
+        accuracy: 'true',
+        verified: false,
+      });
+      this.toast('Recorded new rumour from ' + npc.name, 'good');
+      this.emitState();
+      return r;
+    }
+    if (action === 'spar') {
+      s.activeCombat = createCombat(s, buildNpcCombatant(npc), 'spar');
+      this.events.emit('combat:opened', s.activeCombat);
+      this.emitState();
+      return `Started friendly spar with ${npc.name}.`;
+    }
+    // ambush
+    rel.affinity = Math.max(-100, rel.affinity - 45);
+    rel.grudge = Math.min(100, rel.grudge + 60);
+    rel.tag = 'enemy';
+    s.activeCombat = createCombat(s, buildNpcCombatant(npc), 'npc');
+    this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+    return `Ambushed ${npc.name}!`;
+  }
+
+  // Convenience wrappers so UI stays cleanly decoupled
+  buyItem = (itemId: string, qty = 1) => {
+    const r = buyMarketItem(this.currentState, itemId, qty);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  sellItem = (uid: string, qty = 1) => {
+    const r = sellInventoryItem(this.currentState, uid, qty);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  appraise = (uid: string) => {
+    const r = appraiseItem(this.currentState, uid);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  buyLead = () => {
+    const r = buyRumour(this.currentState, this.rng);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  openAuction = () => {
+    const s = this.currentState;
+    const poi = s.pois.find((p) => p.hasAuction) ?? s.pois[0]!;
+    const a = startRegionalAuction(s, poi, this.rng);
+    this.events.emit('auction:opened', a);
+    this.emitState();
+    return a;
+  };
+  bidAuction = (amount: number) => {
+    const r = placeAuctionBid(this.currentState, amount, this.rng);
+    this.toast(r.message, r.ok ? 'info' : 'warn');
+    this.emitState();
+    return r;
+  };
+  nextAuctionLot = () => {
+    const msg = closeCurrentAuctionLot(this.currentState);
+    this.toast(msg, 'good');
+    this.emitState();
+    return msg;
+  };
+  craft = (recipeId: string, heatMode: 'steady' | 'high' = 'steady') => {
+    const r = craftRecipe(this.currentState, recipeId, this.rng, heatMode);
+    if (r.ok) this.advanceTime(4);
+    this.toast(r.message, r.success ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  enhance = (uid: string) => {
+    const r = enhanceEquipment(this.currentState, uid, this.rng);
+    syncPlayerDerivedStats(this.currentState.player, false);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  joinSect = (factionId: string) => {
+    const r = joinFaction(this.currentState, factionId);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  leaveSect = () => {
+    const r = leaveFaction(this.currentState);
+    this.toast(r.message, r.ok ? 'warn' : 'info');
+    this.emitState();
+    return r;
+  };
+  promoteSect = () => {
+    const r = promotePlayerRank(this.currentState);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  acceptSectMission = (missionId: string) => {
+    const r = acceptMission(this.currentState, missionId);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  turnInSectMission = () => {
+    const r = turnInMission(this.currentState);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  redeemSectItem = (itemId: string, contribCost: number) => {
+    const r = redeemFactionStore(this.currentState, itemId, contribCost);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  createPlayerSect = (name: string) => {
+    const r = foundPlayerSect(this.currentState, name);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  upgradeGrotto = (feature: 'spiritVeins' | 'herbPlots' | 'beastPens' | 'formationLevel') => {
+    const r = upgradeGrottoFeature(this.currentState, feature);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  setGrottoDilation = (rate: number) => {
+    setGrottoTimeDilation(this.currentState, rate);
+    this.emitState();
+  };
+  toggleConcealment = () => {
+    const p = this.currentState.player;
+    p.concealedRealm = !p.concealedRealm;
+    this.toast(p.concealedRealm ? 'Spiritual aura concealed.' : 'Aura unveiled.', 'info');
+    this.emitState();
+  };
+  getStats = () => computePlayerStats(this.currentState.player);
+}
