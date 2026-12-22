@@ -104,6 +104,12 @@ export class WorldScene extends Phaser.Scene {
       this.refreshVisibleWorld(true);
     });
 
+    const onResize = () => {
+      this.cameras.main.setSize(this.scale.width, this.scale.height);
+      this.centerOnPlayer(false);
+    };
+    this.scale.on('resize', onResize);
+
     if (this.engine.state) {
       this.centerOnPlayer(false);
       this.syncPlayerAndNpcs();
@@ -112,6 +118,7 @@ export class WorldScene extends Phaser.Scene {
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
       this.unsubscribeState?.();
+      this.scale.off('resize', onResize);
     });
   }
 
@@ -119,8 +126,9 @@ export class WorldScene extends Phaser.Scene {
     const s = this.engine.state;
     if (!s) return;
     const pos = gridToIso(s.player.x, s.player.y);
+    this.cameras.main.setSize(this.scale.width, this.scale.height);
     if (smooth) {
-      this.cameras.main.pan(pos.x, pos.y, 260, 'Sine.easeOut');
+      this.cameras.main.pan(pos.x, pos.y, 240, 'Sine.easeOut', true);
     } else {
       this.cameras.main.centerOn(pos.x, pos.y);
     }

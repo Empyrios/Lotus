@@ -19,8 +19,19 @@ export function h<K extends keyof HTMLElementTagNameMap>(
     else if (v === true) el.setAttribute(k, '');
     else el.setAttribute(k, String(v));
   }
+  const isStatRow = typeof attrs['className'] === 'string' && attrs['className'].includes('stat-row');
   for (const c of children) {
-    el.appendChild(typeof c === 'string' ? document.createTextNode(c) : c);
+    if (typeof c === 'string') {
+      if (isStatRow) {
+        const sp = document.createElement('span');
+        sp.textContent = c;
+        el.appendChild(sp);
+      } else {
+        el.appendChild(document.createTextNode(c));
+      }
+    } else {
+      el.appendChild(c);
+    }
   }
   return el;
 }

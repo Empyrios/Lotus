@@ -505,9 +505,20 @@ select:focus {
 .stat-row {
   display: flex;
   justify-content: space-between;
-  padding: 3px 0;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  align-items: baseline;
+  gap: 12px;
+  padding: 4px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   font-size: 0.9em;
+}
+
+.stat-row > span:first-child {
+  color: var(--parchment-dim);
+}
+
+.stat-row > span:last-child {
+  text-align: right;
+  font-weight: 500;
 }
 
 .muted {

@@ -220,7 +220,7 @@ export function performMeditation(
   }
 
   // Raw Qi per day scaled by realm so higher realms genuinely demand stronger veins & pills.
-  const basePerDay = (1.6 + p.attributes.spirit * 0.14 + Math.pow(realm.index + 1, 1.35) * 1.4) * localQi * weatherMult;
+  const basePerDay = (0.7 + p.attributes.spirit * 0.08 + Math.pow(realm.index + 1, 1.25) * 0.9) * localQi * weatherMult;
   const rawQi = basePerDay * days * stats.cultivationMult * modeSpeed;
   const pct = Math.max(1, (rawQi / required) * 100);
 
