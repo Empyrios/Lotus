@@ -97,6 +97,7 @@ export type RegionId =
 export type DifficultyMode = 'unforgiving' | 'standard';
 
 export interface PortraitConfig {
+  artId?: string;
   skinTone: string;
   hairStyle: number; // 0..5
   hairColor: string;

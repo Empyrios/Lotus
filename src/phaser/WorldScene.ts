@@ -25,9 +25,11 @@ export class WorldScene extends Phaser.Scene {
   private engine: GameEngine;
   private callbacks: WorldCallbacks;
   private tilePool = new Map<string, Phaser.GameObjects.Image>();
+  private propPool = new Map<string, Phaser.GameObjects.Image>();
   private poiPool = new Map<string, { sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }>();
   private npcPool = new Map<string, { marker: Phaser.GameObjects.Container; npc: NpcEntity }>();
   private playerSprite: Phaser.GameObjects.Image | null = null;
+  private lastPlayerX = 0;
   private hoverDiamond: Phaser.GameObjects.Graphics | null = null;
   private weatherGfx: Phaser.GameObjects.Graphics | null = null;
   private weatherParticles: WeatherParticle[] = [];
@@ -60,8 +62,8 @@ export class WorldScene extends Phaser.Scene {
 
   create(): void {
     buildIsoTexturesFromNanoBanana(this);
-    this.cameras.main.setBackgroundColor('#0f1413');
-    this.cameras.main.setZoom(1.1);
+    this.cameras.main.setBackgroundColor('#0d1312');
+    this.cameras.main.setZoom(1.12);
     this.input.addPointer(1);
 
     this.hoverDiamond = this.add.graphics();
@@ -77,13 +79,15 @@ export class WorldScene extends Phaser.Scene {
         y: Math.random() * 900,
         vx: -25 + Math.random() * 50,
         vy: 30 + Math.random() * 80,
-        size: 1.5 + Math.random() * 2,
-        alpha: 0.28 + Math.random() * 0.45,
+        size: 1.5 + Math.random() * 2.1,
+        alpha: 0.25 + Math.random() * 0.42,
       });
     }
 
-    this.playerSprite = this.add.image(0, 0, 'player_avatar');
-    this.playerSprite.setOrigin(0.5, 0.85);
+    const initTex = this.engine.state?.player.gender === 'female' ? 'sprite_player_female' : 'sprite_player_male';
+    this.playerSprite = this.add.image(0, 0, initTex);
+    this.playerSprite.setOrigin(0.5, 0.88);
+    this.lastPlayerX = this.engine.state?.player.x ?? 0;
 
     this.cursors = this.input.keyboard?.createCursorKeys();
     if (this.input.keyboard) {
@@ -260,10 +264,10 @@ export class WorldScene extends Phaser.Scene {
   private updateWeatherParticles(dtSec: number, weather: WeatherType): void {
     if (!this.weatherGfx) return;
     this.weatherGfx.clear();
-    if (weather === 'clear' || weather === 'mist') return;
 
     const w = this.scale.width || 800;
     const h = this.scale.height || 600;
+    const isCalm = weather === 'clear' || weather === 'mist';
     const color =
       weather === 'qi_bloom'
         ? 0x6cf2c6
@@ -273,15 +277,19 @@ export class WorldScene extends Phaser.Scene {
             ? 0xe1f1f7
             : weather === 'crimson_moon'
               ? 0xd9584e
-              : 0x8ac4db;
+              : isCalm
+                ? 0x7fd9b8
+                : 0x8ac4db;
 
-    for (const p of this.weatherParticles) {
+    const count = isCalm ? 16 : this.weatherParticles.length;
+    for (let i = 0; i < count; i++) {
+      const p = this.weatherParticles[i]!;
       if (weather === 'rain' || weather === 'storm') {
         p.x -= 40 * dtSec;
         p.y += 280 * dtSec;
-      } else if (weather === 'qi_bloom') {
-        p.x += Math.sin(this.animTime * 1.5 + p.size) * 18 * dtSec;
-        p.y -= 28 * dtSec;
+      } else if (weather === 'qi_bloom' || isCalm) {
+        p.x += Math.sin(this.animTime * 0.9 + p.size * 3.1) * 14 * dtSec;
+        p.y -= (isCalm ? 14 : 28) * dtSec;
       } else if (weather === 'ash') {
         p.x += 22 * dtSec;
         p.y -= 18 * dtSec;
@@ -294,11 +302,11 @@ export class WorldScene extends Phaser.Scene {
       if (p.x > w) p.x = 0;
       if (p.x < 0) p.x = w;
 
-      this.weatherGfx.fillStyle(color, p.alpha);
+      this.weatherGfx.fillStyle(color, isCalm ? p.alpha * 0.36 : p.alpha);
       if (weather === 'rain' || weather === 'storm') {
         this.weatherGfx.fillRect(p.x, p.y, 1.3, 10);
       } else {
-        this.weatherGfx.fillCircle(p.x, p.y, p.size);
+        this.weatherGfx.fillCircle(p.x, p.y, isCalm ? p.size * 0.85 : p.size);
       }
     }
   }
@@ -311,7 +319,7 @@ export class WorldScene extends Phaser.Scene {
 
     if (this.playerSprite) {
       const pIso = gridToIso(s.player.x, s.player.y);
-      this.playerSprite.setY(pIso.y + 4 + Math.sin(this.animTime * 2.8) * 1.6);
+      this.playerSprite.setY(pIso.y + 8 + Math.sin(this.animTime * 2.6) * 1.4);
     }
 
     this.updateWeatherParticles(dtSec, s.weather[s.player.region]);
@@ -345,9 +353,19 @@ export class WorldScene extends Phaser.Scene {
   private syncPlayerAndNpcs(): void {
     const s = this.engine.state;
     if (!s || !this.playerSprite) return;
+
+    const pTex = s.player.gender === 'female' ? 'sprite_player_female' : 'sprite_player_male';
+    if (this.playerSprite.texture.key !== pTex) {
+      this.playerSprite.setTexture(pTex);
+    }
     const pIso = gridToIso(s.player.x, s.player.y);
-    this.playerSprite.setPosition(pIso.x, pIso.y + 4);
-    this.playerSprite.setDepth(pIso.y + 1000);
+    const prevIso = gridToIso(this.lastPlayerX, 0);
+    if (s.player.x !== this.lastPlayerX) {
+      this.playerSprite.setFlipX(pIso.x < prevIso.x);
+      this.lastPlayerX = s.player.x;
+    }
+    this.playerSprite.setPosition(pIso.x, pIso.y + 8);
+    this.playerSprite.setDepth(pIso.y + 32);
 
     for (const entry of this.npcPool.values()) {
       entry.marker.destroy();
@@ -356,26 +374,67 @@ export class WorldScene extends Phaser.Scene {
 
     for (const npc of s.npcs) {
       if (!npc.alive) continue;
-      if (Math.hypot(npc.x - s.player.x, npc.y - s.player.y) > 9) continue;
+      if (Math.hypot(npc.x - s.player.x, npc.y - s.player.y) > 10) continue;
       const tile = getOrGenerateTile(s, npc.x, npc.y);
       if (!tile.visible) continue;
       const iso = gridToIso(npc.x, npc.y);
-      const color = npc.alignment === 'demonic' ? 0xd9584c : npc.alignment === 'righteous' ? 0x56d9a6 : 0xe3c068;
 
-      const dot = this.add.circle(0, 0, 7, color, 0.96);
-      dot.setStrokeStyle(1.8, 0x101514);
-      const tag = this.add.text(0, -14, npc.name.split(' ')[0] ?? npc.name, {
+      const npcTexKey =
+        npc.alignment === 'demonic'
+          ? 'sprite_npc_demonic'
+          : npc.alignment === 'righteous'
+            ? 'sprite_npc_righteous'
+            : 'sprite_npc_wanderer';
+
+      const sprite = this.add.image(0, 0, npcTexKey);
+      sprite.setOrigin(0.5, 0.88);
+      sprite.setScale(0.92);
+      if ((npc.x + npc.y) % 2 === 0) sprite.setFlipX(true);
+
+      const nameColor = npc.alignment === 'demonic' ? '#f0948a' : npc.alignment === 'righteous' ? '#85ebd0' : '#f7ead0';
+      const tag = this.add.text(0, -68, npc.name.split(' ')[0] ?? npc.name, {
         fontFamily: 'Georgia, serif',
         fontSize: '10px',
-        color: '#f7ead0',
-        backgroundColor: 'rgba(14,19,18,0.85)',
-        padding: { x: 3, y: 1 },
+        color: nameColor,
+        backgroundColor: 'rgba(12,17,16,0.88)',
+        padding: { x: 4, y: 1 },
       }).setOrigin(0.5, 1);
 
-      const container = this.add.container(iso.x, iso.y - 6, [dot, tag]);
-      container.setDepth(iso.y + 980);
+      const container = this.add.container(iso.x, iso.y + 8, [sprite, tag]);
+      container.setDepth(iso.y + 30);
       this.npcPool.set(npc.id, { marker: container, npc });
     }
+  }
+
+  private pickPropForTile(gx: number, gy: number, seed: number, terrain: string, region: string): {
+    key: string;
+    ox: number;
+    oy: number;
+    scale: number;
+    flip: boolean;
+  } | null {
+    const h = Math.abs((gx * 73856093) ^ (gy * 19349663) ^ (seed * 83492791));
+    const roll = h % 100;
+    let key: string | null = null;
+
+    if (terrain === 'forest') {
+      if (roll < 62) key = region === 'bamboo_sea' || (h % 4 === 0) ? 'scenery_bamboo' : 'scenery_pine';
+    } else if (terrain === 'mountain') {
+      if (roll < 68) key = 'scenery_mountain';
+    } else if (terrain === 'plains') {
+      if (roll < 14) key = (h % 3 === 0) ? 'scenery_bamboo' : 'scenery_pine';
+    } else if (terrain === 'ruins' || terrain === 'forbidden_zone') {
+      if (roll < 42) key = 'scenery_ruin_pillar';
+    } else if (terrain === 'spirit_vein') {
+      if (roll < 85) key = 'scenery_spirit_lotus';
+    }
+
+    if (!key) return null;
+    const ox = ((h >> 5) % 13) - 6;
+    const oy = ((h >> 9) % 7) - 3;
+    const scale = 0.68 + (((h >> 12) % 20) / 100);
+    const flip = ((h >> 4) & 1) === 1;
+    return { key, ox, oy, scale, flip };
   }
 
   private refreshVisibleWorld(force: boolean): void {
@@ -392,6 +451,7 @@ export class WorldScene extends Phaser.Scene {
     const maxY = view.y + view.height + pad;
 
     const neededTiles = new Set<string>();
+    const neededProps = new Set<string>();
     const neededPois = new Set<string>();
     const center = isoToGrid(view.centerX, view.centerY);
     const radius = Math.min(28, Math.max(15, Math.ceil((Math.max(view.width, view.height) / cam.zoom) / 36)));
@@ -404,7 +464,7 @@ export class WorldScene extends Phaser.Scene {
 
         const key = `${gx},${gy}`;
         neededTiles.add(key);
-        const variant = ((Math.abs(gx * 7 + gy * 13 + s.seed)) % 4);
+        const variant = (Math.abs(gx * 7 + gy * 13 + s.seed)) % 8;
         const texKey = `tile_${tile.terrain}_${variant}`;
 
         let img = this.tilePool.get(key);
@@ -415,17 +475,43 @@ export class WorldScene extends Phaser.Scene {
         } else if (force) {
           img.setTexture(texKey);
         }
-        img.setDepth(iso.y);
+        img.setDepth(iso.y - 10);
 
         if (!tile.explored) {
-          img.setTint(0x131918);
-          img.setAlpha(0.52);
+          img.setTint(0x16201e);
+          img.setAlpha(0.34);
         } else if (!tile.visible) {
           img.setTint(0x888e8a);
-          img.setAlpha(0.88);
+          img.setAlpha(0.86);
         } else {
           img.clearTint();
           img.setAlpha(1);
+        }
+
+        // Layered 2.5D Scenery Props on explored non-POI tiles (keep clear of exact player spot & nearby POIs)
+        const nearPlayer = Math.abs(gx - s.player.x) + Math.abs(gy - s.player.y) <= 1;
+        const nearPoi = s.pois.some((p) => p.discovered && Math.abs(p.x - gx) <= 1 && Math.abs(p.y - gy) <= 1);
+        if (tile.explored && !tile.poiId && !nearPlayer && !nearPoi) {
+          const propSpec = this.pickPropForTile(gx, gy, s.seed, tile.terrain, tile.region);
+          if (propSpec) {
+            neededProps.add(key);
+            let pImg = this.propPool.get(key);
+            if (!pImg) {
+              pImg = this.add.image(iso.x + propSpec.ox, iso.y + 4 + propSpec.oy, propSpec.key);
+              pImg.setOrigin(0.5, 0.86);
+              pImg.setScale(propSpec.scale);
+              pImg.setFlipX(propSpec.flip);
+              this.propPool.set(key, pImg);
+            }
+            pImg.setDepth(iso.y + 22);
+            if (tile.visible) {
+              pImg.clearTint();
+              pImg.setAlpha(1);
+            } else {
+              pImg.setTint(0x888e8a);
+              pImg.setAlpha(0.65);
+            }
+          }
         }
 
         if (tile.poiId && tile.explored) {
@@ -434,9 +520,9 @@ export class WorldScene extends Phaser.Scene {
             neededPois.add(poi.id);
             let entry = this.poiPool.get(poi.id);
             if (!entry) {
-              const sprite = this.add.image(iso.x, iso.y - 10, `poi_${poi.kind}`);
-              sprite.setOrigin(0.5, 0.78);
-              sprite.setDepth(iso.y + 60);
+              const sprite = this.add.image(iso.x, iso.y - 6, `poi_${poi.kind}`);
+              sprite.setOrigin(0.5, 0.8);
+              sprite.setDepth(iso.y + 44);
               const label = this.add.text(iso.x, iso.y - 54, poi.name, {
                 fontFamily: 'Georgia, serif',
                 fontSize: '11px',
@@ -445,7 +531,7 @@ export class WorldScene extends Phaser.Scene {
                 padding: { x: 5, y: 2 },
               });
               label.setOrigin(0.5, 1);
-              label.setDepth(iso.y + 70);
+              label.setDepth(iso.y + 60);
               entry = { sprite, label };
               this.poiPool.set(poi.id, entry);
             }
@@ -461,6 +547,12 @@ export class WorldScene extends Phaser.Scene {
       if (!neededTiles.has(k)) {
         img.destroy();
         this.tilePool.delete(k);
+      }
+    }
+    for (const [k, pImg] of this.propPool) {
+      if (!neededProps.has(k)) {
+        pImg.destroy();
+        this.propPool.delete(k);
       }
     }
     for (const [id, entry] of this.poiPool) {

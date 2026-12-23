@@ -27,6 +27,17 @@
 - [x] 60+ handcrafted encounters (`encounters.ts` + `encounters_extra.ts`) + live procedural encounter synthesizer
 - [x] Interactive 7-step opening tutorial banner with starter reward & Save v1→v2 migration
 
+## Completed (v0.3.0 & v0.4.0 — Infinite World, Schemes & Professional 2D Art)
+
+- [x] Near-infinite `16×16` streaming chunk world with tiled Voronoi 9 regions, rivers, outward-scaling danger, and cross-chunk A* pathfinding
+- [x] Direct clickable in-world POI & NPC interaction, hover tile inspector, and In-World Context Bar
+- [x] Ruthless *Reverend Insanity* progression: catalyst-gated breakthroughs, lethal `Dao Fall`, `substitute_doll`, `Beg & Forfeit`, Poison Tea, Blackmail, Frame Rival, Blood-Core Extraction, and Bounty hunters
+- [x] Save v3 migration (`SAVE_VERSION = 3`) and automated GitHub Pages deployment via GitHub Actions
+- [x] Painted 16:9 widescreen gongbi scene backgrounds (`bg_title`, `bg_combat_wild`, `bg_combat_tribulation`, `bg_encounter`)
+- [x] Chroma-keyed full-body 2D isometric player & NPC character sprites with grounded shadows & Dao aura rings (replacing dot markers)
+- [x] Painted gongbi portrait system (8 cultivator portraits + 2 combat foe portraits), clickable Character Creation portrait gallery, and legacy `resolvePortraitArtId` mapping
+- [x] 8-variant smoothed terrain blending, atmospheric fog-of-war, ambient Qi motes, and layered depth-sorted 2.5D ink-wash scenery props (`scenery_pine`, `scenery_bamboo`, `scenery_mountain`, `scenery_ruin_pillar`, `scenery_spirit_lotus`)
+
 ## Next Expansion Priorities
 
 - [ ] Expand handcrafted & procedural encounter library from ~25 to 150+ including multi-stage sect arcs, tournaments, and NPC-specific quests

@@ -193,6 +193,7 @@ export function renderDelveModal(engine: GameEngine): HTMLElement {
   );
 
   const body = h('div', { className: 'modal-body' });
+  body.appendChild(h('div', { className: 'scene-banner scene-banner-encounter' }));
   body.appendChild(
     h('div', { className: 'card' }, [
       h('div', { className: 'stat-row' }, ['Danger Level', `${d.dangerLevel}`]),

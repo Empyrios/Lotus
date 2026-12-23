@@ -5,7 +5,7 @@ import { formatRealmLabel } from '../data/realms';
 import { getTechniqueDef } from '../data/techniques';
 import { checkChoiceRequirements } from '../systems/encounters';
 import { bar, esc, h } from './helpers';
-import { renderPortraitSvg } from './portraitGen';
+import { renderEnemyPortraitHtml, renderPortraitSvg } from './portraitGen';
 
 export function renderEncounterModal(engine: GameEngine): HTMLElement {
   const s = engine.currentState;
@@ -22,6 +22,7 @@ export function renderEncounterModal(engine: GameEngine): HTMLElement {
   );
 
   const body = h('div', { className: 'modal-body' });
+  body.appendChild(h('div', { className: 'scene-banner scene-banner-encounter' }));
 
   if (active.resolvedOutcome) {
     body.appendChild(
@@ -103,7 +104,8 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
   );
 
   const body = h('div', { className: 'modal-body' });
-  const arena = h('div', { className: 'combat-arena' });
+  const arenaBg = c.kind === 'tribulation' || e.isBoss ? 'combat-bg-tribulation' : 'combat-bg-wild';
+  const arena = h('div', { className: `combat-arena ${arenaBg}` });
 
   const renderUnit = (u: typeof p, isPlayer: boolean) => {
     const unit = h('div', { className: 'combat-unit' });
@@ -113,13 +115,15 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
     const npcObj = !isPlayer && u.npcId ? s.npcs.find((n) => n.id === u.npcId) : undefined;
     const pDiv = h('div');
     if (isPlayer) {
-      pDiv.innerHTML = renderPortraitSvg(s.player.portrait, { gender: s.player.gender, path: u.path, realm: u.realm, size: 48 });
+      pDiv.innerHTML = renderPortraitSvg(s.player.portrait, { gender: s.player.gender, path: u.path, realm: u.realm, size: 62 });
     } else if (npcObj) {
-      pDiv.innerHTML = renderPortraitSvg(npcObj.portrait, { gender: npcObj.gender, path: u.path, realm: u.realm, size: 48 });
+      pDiv.innerHTML = renderPortraitSvg(npcObj.portrait, { gender: npcObj.gender, path: u.path, alignment: npcObj.alignment, realm: u.realm, size: 62 });
+    } else {
+      pDiv.innerHTML = renderEnemyPortraitHtml(c.kind === 'tribulation' ? 'tribulation' : 'beast', u.path, u.realm, 62);
     }
     unit.appendChild(
       h('div', { className: 'npc-header' }, [
-        ...(isPlayer || npcObj ? [pDiv] : []),
+        pDiv,
         h('div', { style: 'flex:1;' }, [
           h('div', { className: 'row-flex', style: 'justify-content:space-between;' }, [
             h('strong', { style: `color:${isPlayer ? 'var(--jade-accent)' : '#ef8d82'}` }, [u.name]),

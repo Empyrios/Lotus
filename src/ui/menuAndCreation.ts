@@ -3,7 +3,7 @@ import { AUTOSAVE_SLOT, importSaveJson, listSaves } from '../core/save';
 import { formatWorldDate } from '../core/time';
 import type { DifficultyMode, PathId, PortraitConfig } from '../core/types';
 import { PATHS } from '../data/paths';
-import { defaultPortraitForBackground, PORTRAIT_OPTIONS, randomPortrait } from '../data/portraits';
+import { defaultPortraitForBackground, PAINTED_PORTRAITS, randomPortrait } from '../data/portraits';
 import { formatRealmLabel } from '../data/realms';
 import { BACKGROUNDS, CONSTITUTIONS, SPIRIT_ROOTS } from '../data/traits';
 import { esc, h } from './helpers';
@@ -19,9 +19,9 @@ export function renderMainMenu(
 
   const card = h('div', { className: 'menu-card' }, [
     h('div', { className: 'menu-emblem' }, ['LOTUS']),
-    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Infinite Continent · v0.3']),
+    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Infinite Continent · v0.4']),
     h('p', { className: 'menu-tagline' }, [
-      'Begin as dust across a vast 144×144 world of 9 regions, 72 rival cultivators, ancient ruins, and unforgiving Heavenly Tribulations.',
+      'Begin as dust across a near-infinite streaming world of 9 regions, rival cultivators, ancient ruins, and unforgiving Heavenly Tribulations.',
     ]),
   ]);
 
@@ -72,7 +72,7 @@ export function renderMainMenu(
   actions.appendChild(fileInput);
 
   card.appendChild(actions);
-  return h('div', { className: 'fullscreen-overlay' }, [card]);
+  return h('div', { className: 'fullscreen-overlay menu-bg-title' }, [card]);
 }
 
 export function renderCharacterCreation(
@@ -91,7 +91,7 @@ export function renderCharacterCreation(
   let seedLabel = `LOTUS-${Math.floor(1000 + Math.random() * 9000)}`;
   let portrait: PortraitConfig = defaultPortraitForBackground(backgroundId, gender, primaryPath);
 
-  const wrap = h('div', { className: 'fullscreen-overlay' });
+  const wrap = h('div', { className: 'fullscreen-overlay menu-bg-title' });
   const card = h('div', { className: 'creation-card' });
 
   const rerender = () => {
@@ -105,9 +105,9 @@ export function renderCharacterCreation(
       ]),
     );
 
-    // Custom Portrait Preview + Customization Panel
+    // Painted Portrait Gallery
     const previewBox = h('div', { className: 'portrait-preview-wrap' });
-    previewBox.innerHTML = renderPortraitSvg(portrait, { gender, path: primaryPath, realm: 'mortal', size: 120 });
+    previewBox.innerHTML = renderPortraitSvg(portrait, { gender, path: primaryPath, realm: 'mortal', size: 136 });
     const randLook = h('button', { className: 'btn btn-sm spacer-top', style: 'width:100%;' }, ['Randomize Look']);
     randLook.addEventListener('click', () => {
       portrait = randomPortrait(gender);
@@ -115,22 +115,22 @@ export function renderCharacterCreation(
     });
     previewBox.appendChild(randLook);
 
-    const pControls = h('div', { className: 'creation-grid', style: 'flex:1;margin-top:0;' });
-    const mkSel = (label: string, items: { label: string; value: string }[], curr: string, onChange: (v: string) => void) => {
-      const sel = h('select', {}, items.map((it) => h('option', { value: it.value, selected: it.value === curr }, [it.label]))) as HTMLSelectElement;
-      sel.addEventListener('change', () => { onChange(sel.value); rerender(); });
-      return h('div', {}, [h('label', { className: 'field-label' }, [label]), sel]);
-    };
-    pControls.append(
-      mkSel('Skin Tone', PORTRAIT_OPTIONS.skinTones, portrait.skinTone, (v) => { portrait.skinTone = v; }),
-      mkSel('Hair Style', PORTRAIT_OPTIONS.hairStyles.map((l, i) => ({ label: l, value: String(i) })), String(portrait.hairStyle), (v) => { portrait.hairStyle = Number(v); }),
-      mkSel('Hair Color', PORTRAIT_OPTIONS.hairColors, portrait.hairColor, (v) => { portrait.hairColor = v; }),
-      mkSel('Eye Color', PORTRAIT_OPTIONS.eyeColors, portrait.eyeColor, (v) => { portrait.eyeColor = v; }),
-      mkSel('Robe Style', PORTRAIT_OPTIONS.robeStyles.map((l, i) => ({ label: l, value: String(i) })), String(portrait.robeStyle), (v) => { portrait.robeStyle = Number(v); }),
-      mkSel('Robe Color', PORTRAIT_OPTIONS.robeColors, portrait.robeColor, (v) => { portrait.robeColor = v; }),
-      mkSel('Accessory', PORTRAIT_OPTIONS.accessories.map((l, i) => ({ label: l, value: String(i) })), String(portrait.accessory), (v) => { portrait.accessory = Number(v); }),
-    );
-    card.appendChild(h('div', { className: 'portrait-studio card spacer-top' }, [previewBox, pControls]));
+    const gallery = h('div', { className: 'portrait-gallery' });
+    for (const def of PAINTED_PORTRAITS) {
+      const selected = portrait.artId === def.id;
+      const btn = h('button', {
+        type: 'button',
+        className: `portrait-thumb ${selected ? 'selected' : ''}`,
+      });
+      btn.innerHTML = `<img src="${esc(def.src)}" alt="${esc(def.label)}" class="portrait-thumb-img" /><div class="portrait-thumb-label">${esc(def.label)}</div>`;
+      btn.addEventListener('click', () => {
+        portrait.artId = def.id;
+        gender = def.gender;
+        rerender();
+      });
+      gallery.appendChild(btn);
+    }
+    card.appendChild(h('div', { className: 'portrait-studio card spacer-top' }, [previewBox, gallery]));
 
     // Identity & Difficulty row
     const row = h('div', { className: 'creation-grid' });

@@ -158,10 +158,7 @@ select:focus {
   align-items: center;
   justify-content: center;
   padding: 16px;
-  background:
-    radial-gradient(circle at 50% 25%, rgba(72, 168, 136, 0.16), transparent 55%),
-    radial-gradient(circle at 80% 80%, rgba(201, 164, 92, 0.12), transparent 50%),
-    linear-gradient(180deg, #0d1312 0%, #151d1b 100%);
+  background-color: #0d1312;
   overflow-y: auto;
 }
 
@@ -549,13 +546,46 @@ select:focus {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   margin-bottom: 12px;
+  padding: 14px;
+  border-radius: 10px;
+  border: 1px solid var(--jade-border);
+  background-color: #101615;
+  background-size: cover;
+  background-position: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.combat-arena.combat-bg-wild,
+.combat-arena.combat-bg-tribulation {
+  background-repeat: no-repeat;
 }
 
 .combat-unit {
-  background: #141c1a;
-  border: 1px solid var(--jade-border);
+  background: rgba(14, 20, 19, 0.84);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  border: 1px solid rgba(201, 164, 92, 0.38);
   border-radius: 8px;
   padding: 10px 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.scene-banner {
+  width: 100%;
+  height: 120px;
+  border-radius: 8px;
+  margin-bottom: 12px;
+  background-size: cover;
+  background-position: center;
+  border: 1px solid rgba(201, 164, 92, 0.42);
+  box-shadow: inset 0 -28px 34px rgba(16, 22, 20, 0.85);
+}
+
+.menu-bg-title {
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
 }
 
 .combat-log {
@@ -685,9 +715,37 @@ select:focus {
 }
 
 .portrait-preview-wrap {
-  width: 128px;
-  flex: 0 0 128px;
+  width: 140px;
+  flex: 0 0 140px;
   text-align: center;
+}
+
+.portrait-frame {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 2px solid var(--frame, var(--gold));
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.52), 0 0 14px color-mix(in srgb, var(--aura, #48a888) 38%, transparent);
+  background: #101514;
+}
+
+.portrait-frame::after {
+  content: '';
+  position: absolute;
+  inset: 2px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 244, 214, 0.28);
+  pointer-events: none;
+}
+
+.portrait-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: center 20%;
 }
 
 .portrait-svg {
@@ -699,6 +757,58 @@ select:focus {
 .portrait-hud {
   flex: 0 0 auto;
   border-radius: 7px;
+}
+
+.portrait-gallery {
+  flex: 1;
+  min-width: 240px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(92px, 1fr));
+  gap: 8px;
+}
+
+.portrait-thumb {
+  appearance: none;
+  background: #141c1a;
+  border: 1px solid var(--jade-border);
+  border-radius: 8px;
+  padding: 4px;
+  cursor: pointer;
+  color: var(--parchment);
+  text-align: center;
+  transition: border-color 0.14s ease, transform 0.1s ease, box-shadow 0.14s ease;
+}
+
+.portrait-thumb:hover {
+  border-color: var(--gold);
+  transform: translateY(-1px);
+}
+
+.portrait-thumb.selected {
+  border-color: var(--gold-bright);
+  background: #22352f;
+  box-shadow: 0 0 0 1px var(--gold-bright), 0 4px 12px rgba(201, 164, 92, 0.28);
+}
+
+.portrait-thumb-img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+  object-position: center 20%;
+  border-radius: 5px;
+}
+
+.portrait-thumb-label {
+  font-size: 0.72em;
+  line-height: 1.25;
+  margin-top: 4px;
+  color: var(--parchment-dim);
+}
+
+.portrait-thumb.selected .portrait-thumb-label {
+  color: var(--gold-bright);
+  font-weight: 600;
 }
 
 .tutorial-banner {

@@ -14,6 +14,30 @@
       content="Lotus — A systemic, single-player, open-world Xianxia cultivation RPG."
     />
     <title>Lotus — Xianxia Cultivation RPG</title>
+    <style>
+      /* Declared at document root so relative ./assets/ URLs resolve identically in Vite dev and GitHub Pages builds */
+      .menu-bg-title {
+        background-image:
+          radial-gradient(circle at 50% 30%, rgba(16, 24, 22, 0.34), rgba(10, 14, 13, 0.78) 72%),
+          linear-gradient(180deg, rgba(10, 14, 13, 0.32) 0%, rgba(10, 14, 13, 0.74) 100%),
+          url('./assets/backgrounds/bg_title.jpg');
+      }
+      .combat-arena.combat-bg-wild {
+        background-image:
+          linear-gradient(180deg, rgba(11, 16, 15, 0.42) 0%, rgba(11, 16, 15, 0.68) 100%),
+          url('./assets/backgrounds/bg_combat_wild.jpg');
+      }
+      .combat-arena.combat-bg-tribulation {
+        background-image:
+          linear-gradient(180deg, rgba(18, 12, 26, 0.36) 0%, rgba(11, 12, 18, 0.72) 100%),
+          url('./assets/backgrounds/bg_combat_tribulation.jpg');
+      }
+      .scene-banner-encounter {
+        background-image:
+          linear-gradient(180deg, rgba(12, 18, 16, 0.08) 0%, rgba(24, 33, 31, 0.78) 100%),
+          url('./assets/backgrounds/bg_encounter.jpg');
+      }
+    </style>
   </head>
   <body>
     <div id="app">

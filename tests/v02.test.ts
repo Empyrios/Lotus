@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/core/gameState';
 import { migrateState, SAVE_VERSION } from '../src/core/save';
+import { PAINTED_PORTRAITS, resolvePortraitArtId } from '../src/data/portraits';
 import { REGIONS } from '../src/data/regions';
 import { evaluateBreakthrough } from '../src/systems/cultivation';
 import { getOrGenerateTile } from '../src/systems/worldChunks';
@@ -83,5 +84,19 @@ describe('Lotus v0.3.0 Systems (Infinite World, Catalysts, Lethal Combat, Scheme
     const daoBefore = engine.currentState.player.daoPoints;
     engine.activityStudyPath('wisdom');
     expect(engine.currentState.player.daoPoints).toBeGreaterThan(daoBefore);
+  });
+
+  it('resolves painted portraits for explicit artId and legacy saves', () => {
+    expect(PAINTED_PORTRAITS.length).toBeGreaterThanOrEqual(8);
+    const engine = new GameEngine();
+    engine.newGame({
+      name: 'ArtCheck', gender: 'female', backgroundId: 'village_orphan', spiritRootId: 'dual_spirit_root',
+      constitutionId: 'ordinary_vessel', primaryPath: 'sword', seedLabel: 'ART-1',
+    });
+    const p = engine.currentState.player.portrait;
+    expect(resolvePortraitArtId(p, { gender: 'female', path: 'sword' })).toBe('f_jade');
+    expect(resolvePortraitArtId({ ...p, artId: 'm_demonic' }, { gender: 'male', path: 'blood' })).toBe('m_demonic');
+    expect(resolvePortraitArtId({ ...p, artId: undefined }, { gender: 'male', path: 'blood', alignment: 'demonic' })).toBe('m_demonic');
+    expect(resolvePortraitArtId({ ...p, artId: 'nonexistent' }, { gender: 'male', path: 'alchemy' })).toBe('m_scholar');
   });
 });
