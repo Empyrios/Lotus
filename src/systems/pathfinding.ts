@@ -1,5 +1,5 @@
-import type { PathId, TerrainType, WorldTile } from '../core/types';
-import { getTile, MAP_HEIGHT, MAP_WIDTH } from './worldGen';
+import type { GameState, PathId, TerrainType, WorldTile } from '../core/types';
+import { getOrGenerateTile } from './worldChunks';
 
 export interface GridPoint {
   x: number;
@@ -59,87 +59,77 @@ const DIRS: readonly GridPoint[] = [
 ];
 
 /**
- * A* grid pathfinding supporting 8-directional movement, terrain cost modifiers,
- * and realm/path traversal unlocks.
+ * Infinite-world A* pathfinding across streamed chunks (works for negative & arbitrarily large coordinates).
  */
-export function findPath(
-  tiles: readonly WorldTile[],
+export function findPathInfinite(
+  state: GameState,
   start: GridPoint,
   goal: GridPoint,
   opts: TraversalOptions,
-  width = MAP_WIDTH,
-  height = MAP_HEIGHT,
-  maxNodes = 2600,
+  maxNodes = 1200,
 ): GridPoint[] {
   if (start.x === goal.x && start.y === goal.y) return [];
-  const goalTile = getTile(tiles, goal.x, goal.y, width, height);
-  if (!goalTile || !isWalkableTile(goalTile, opts)) return [];
+  const goalTile = getOrGenerateTile(state, goal.x, goal.y);
+  if (!isWalkableTile(goalTile, opts)) return [];
 
-  const key = (x: number, y: number) => y * width + x;
+  const key = (x: number, y: number) => `${x},${y}`;
   const startKey = key(start.x, start.y);
   const goalKey = key(goal.x, goal.y);
 
-  const open: number[] = [startKey];
-  const openSet = new Set<number>([startKey]);
-  const cameFrom = new Map<number, number>();
-  const gScore = new Map<number, number>([[startKey, 0]]);
-  const fScore = new Map<number, number>([
-    [startKey, Math.hypot(goal.x - start.x, goal.y - start.y)],
-  ]);
+  const open: GridPoint[] = [start];
+  const openSet = new Set<string>([startKey]);
+  const cameFrom = new Map<string, GridPoint>();
+  const gScore = new Map<string, number>([[startKey, 0]]);
+  const fScore = new Map<string, number>([[startKey, Math.hypot(goal.x - start.x, goal.y - start.y)]]);
 
   let expanded = 0;
 
   while (open.length > 0 && expanded < maxNodes) {
-    // Pick lowest fScore node
     let bestIdx = 0;
-    let bestKey = open[0]!;
-    let bestF = fScore.get(bestKey) ?? Infinity;
+    let bestPt = open[0]!;
+    let bestF = fScore.get(key(bestPt.x, bestPt.y)) ?? Infinity;
     for (let i = 1; i < open.length; i++) {
-      const k = open[i]!;
-      const f = fScore.get(k) ?? Infinity;
+      const pt = open[i]!;
+      const f = fScore.get(key(pt.x, pt.y)) ?? Infinity;
       if (f < bestF) {
         bestF = f;
-        bestKey = k;
+        bestPt = pt;
         bestIdx = i;
       }
     }
 
     open.splice(bestIdx, 1);
-    openSet.delete(bestKey);
+    const ck = key(bestPt.x, bestPt.y);
+    openSet.delete(ck);
     expanded += 1;
 
-    if (bestKey === goalKey) {
+    if (ck === goalKey) {
       const path: GridPoint[] = [];
-      let curr: number | undefined = bestKey;
-      while (curr !== undefined && curr !== startKey) {
-        path.push({ x: curr % width, y: Math.floor(curr / width) });
-        curr = cameFrom.get(curr);
+      let curr: GridPoint | undefined = bestPt;
+      while (curr && (curr.x !== start.x || curr.y !== start.y)) {
+        path.push(curr);
+        curr = cameFrom.get(key(curr.x, curr.y));
       }
       path.reverse();
       return path;
     }
 
-    const cx = bestKey % width;
-    const cy = Math.floor(bestKey / width);
-    const cg = gScore.get(bestKey) ?? Infinity;
-
+    const cg = gScore.get(ck) ?? Infinity;
     for (const d of DIRS) {
-      const nx = cx + d.x;
-      const ny = cy + d.y;
-      const tile = getTile(tiles, nx, ny, width, height);
-      if (!tile) continue;
+      const nx = bestPt.x + d.x;
+      const ny = bestPt.y + d.y;
+      if (Math.hypot(nx - start.x, ny - start.y) > 48) continue;
+      const tile = getOrGenerateTile(state, nx, ny);
       const cost = getTerrainMoveCost(tile.terrain, opts);
       if (!Number.isFinite(cost)) continue;
-
-      const diagMult = d.x !== 0 && d.y !== 0 ? 1.414 : 1;
       const nk = key(nx, ny);
-      const tentative = cg + cost * diagMult;
+      const tentative = cg + cost * (d.x !== 0 && d.y !== 0 ? 1.414 : 1);
       if (tentative < (gScore.get(nk) ?? Infinity)) {
-        cameFrom.set(nk, bestKey);
+        cameFrom.set(nk, bestPt);
         gScore.set(nk, tentative);
         fScore.set(nk, tentative + Math.hypot(goal.x - nx, goal.y - ny));
         if (!openSet.has(nk)) {
-          open.push(nk);
+          open.push({ x: nx, y: ny });
           openSet.add(nk);
         }
       }

@@ -1,9 +1,10 @@
 import Phaser from 'phaser';
 import type { GameEngine } from '../core/gameState';
-import type { GameState, WeatherType } from '../core/types';
-import { getTile } from '../systems/worldGen';
+import type { GameState, NpcEntity, PoiNode, WeatherType } from '../core/types';
+import { REGION_MAP } from '../data/regions';
+import { getOrGenerateTile } from '../systems/worldChunks';
 import { gridToIso, isoToGrid, TILE_H } from './isoMath';
-import { generateIsoTextures } from './textureGen';
+import { buildIsoTexturesFromNanoBanana, preloadNanoBananaAssets } from './textureGen';
 
 interface WeatherParticle {
   x: number;
@@ -14,11 +15,18 @@ interface WeatherParticle {
   alpha: number;
 }
 
+export interface WorldCallbacks {
+  onSelectNpc?: (npcId: string) => void;
+  onSelectPoi?: (poiId: string) => void;
+  onHoverInfo?: (text: string | null) => void;
+}
+
 export class WorldScene extends Phaser.Scene {
   private engine: GameEngine;
+  private callbacks: WorldCallbacks;
   private tilePool = new Map<string, Phaser.GameObjects.Image>();
   private poiPool = new Map<string, { sprite: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text }>();
-  private npcMarkers: Phaser.GameObjects.Arc[] = [];
+  private npcPool = new Map<string, { marker: Phaser.GameObjects.Container; npc: NpcEntity }>();
   private playerSprite: Phaser.GameObjects.Image | null = null;
   private hoverDiamond: Phaser.GameObjects.Graphics | null = null;
   private weatherGfx: Phaser.GameObjects.Graphics | null = null;
@@ -40,16 +48,21 @@ export class WorldScene extends Phaser.Scene {
   private unsubscribeState?: () => void;
   private lastCamCenter = { x: NaN, y: NaN, zoom: NaN };
 
-  constructor(engine: GameEngine) {
+  constructor(engine: GameEngine, callbacks: WorldCallbacks = {}) {
     super('WorldScene');
     this.engine = engine;
+    this.callbacks = callbacks;
+  }
+
+  preload(): void {
+    preloadNanoBananaAssets(this);
   }
 
   create(): void {
-    generateIsoTextures(this);
+    buildIsoTexturesFromNanoBanana(this);
     this.cameras.main.setBackgroundColor('#0f1413');
-    this.cameras.main.setZoom(1.0);
-    this.input.addPointer(1); // Enable 2-finger pinch zoom on mobile
+    this.cameras.main.setZoom(1.1);
+    this.input.addPointer(1);
 
     this.hoverDiamond = this.add.graphics();
     this.hoverDiamond.setDepth(100000);
@@ -65,12 +78,12 @@ export class WorldScene extends Phaser.Scene {
         vx: -25 + Math.random() * 50,
         vy: 30 + Math.random() * 80,
         size: 1.5 + Math.random() * 2,
-        alpha: 0.25 + Math.random() * 0.45,
+        alpha: 0.28 + Math.random() * 0.45,
       });
     }
 
     this.playerSprite = this.add.image(0, 0, 'player_avatar');
-    this.playerSprite.setOrigin(0.5, 0.8);
+    this.playerSprite.setOrigin(0.5, 0.85);
 
     this.cursors = this.input.keyboard?.createCursorKeys();
     if (this.input.keyboard) {
@@ -108,8 +121,7 @@ export class WorldScene extends Phaser.Scene {
           this.input.pointer2.y,
         );
         if (this.pinchDist && this.pinchDist > 10) {
-          const ratio = d / this.pinchDist;
-          this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom * ratio, 0.5, 1.9));
+          this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom * (d / this.pinchDist), 0.55, 2.1));
         }
         this.pinchDist = d;
         return;
@@ -135,11 +147,28 @@ export class WorldScene extends Phaser.Scene {
       if (!state || state.activeCombat || state.activeEncounter || state.activeDelve) return;
       const wp = pointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
       const { gx, gy } = isoToGrid(wp.x, wp.y);
-      if (gx >= 0 && gy >= 0 && gx < state.mapWidth && gy < state.mapHeight) {
-        const res = this.engine.moveToTile(gx, gy);
-        if (res.moved) {
+
+      // Direct click-to-interact with nearby visible NPC!
+      const clickedNpc = state.npcs.find((n) => n.alive && n.x === gx && n.y === gy);
+      if (clickedNpc && this.callbacks.onSelectNpc) {
+        this.callbacks.onSelectNpc(clickedNpc.id);
+        return;
+      }
+
+      // Direct click-to-interact with visible POI!
+      const clickedPoi = state.pois.find((p) => p.discovered && p.x === gx && p.y === gy);
+      if (clickedPoi) {
+        if (state.player.x !== gx || state.player.y !== gy) {
+          this.engine.moveToTile(gx, gy);
           this.centerOnPlayer(true);
         }
+        this.callbacks.onSelectPoi?.(clickedPoi.id);
+        return;
+      }
+
+      const res = this.engine.moveToTile(gx, gy);
+      if (res.moved) {
+        this.centerOnPlayer(true);
       }
     });
 
@@ -147,7 +176,7 @@ export class WorldScene extends Phaser.Scene {
       'wheel',
       (_p: Phaser.Input.Pointer, _o: unknown[], _dx: number, dy: number) => {
         const cam = this.cameras.main;
-        cam.setZoom(Phaser.Math.Clamp(cam.zoom - dy * 0.001, 0.5, 1.9));
+        cam.setZoom(Phaser.Math.Clamp(cam.zoom - dy * 0.001, 0.55, 2.1));
         this.refreshVisibleWorld(true);
       },
     );
@@ -175,13 +204,17 @@ export class WorldScene extends Phaser.Scene {
     });
   }
 
+  setCallbacks(cb: WorldCallbacks): void {
+    this.callbacks = cb;
+  }
+
   centerOnPlayer(smooth = false): void {
     const s = this.engine.state;
     if (!s) return;
     const pos = gridToIso(s.player.x, s.player.y);
     this.cameras.main.setSize(this.scale.width, this.scale.height);
     if (smooth) {
-      this.cameras.main.pan(pos.x, pos.y, 240, 'Sine.easeOut', true);
+      this.cameras.main.pan(pos.x, pos.y, 220, 'Sine.easeOut', true);
     } else {
       this.cameras.main.centerOn(pos.x, pos.y);
     }
@@ -195,9 +228,8 @@ export class WorldScene extends Phaser.Scene {
     const wp = pointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
     const { gx, gy } = isoToGrid(wp.x, wp.y);
     this.hoverDiamond.clear();
-    if (gx < 0 || gy < 0 || gx >= s.mapWidth || gy >= s.mapHeight) return;
     const iso = gridToIso(gx, gy);
-    this.hoverDiamond.lineStyle(2, 0xe3c478, 0.9);
+    this.hoverDiamond.lineStyle(2, 0xe8c468, 0.92);
     this.hoverDiamond.fillStyle(0xc9a45c, 0.14);
     this.hoverDiamond.beginPath();
     this.hoverDiamond.moveTo(iso.x, iso.y - TILE_H / 2);
@@ -207,6 +239,22 @@ export class WorldScene extends Phaser.Scene {
     this.hoverDiamond.closePath();
     this.hoverDiamond.fillPath();
     this.hoverDiamond.strokePath();
+
+    const t = getOrGenerateTile(s, gx, gy);
+    if (!t.explored) {
+      this.callbacks.onHoverInfo?.(`Unexplored Mist (${gx}, ${gy})`);
+      return;
+    }
+    const npc = s.npcs.find((n) => n.alive && n.x === gx && n.y === gy);
+    const poi = t.poiId ? s.pois.find((p) => p.id === t.poiId) : undefined;
+    const parts = [
+      poi ? `${poi.name} [${poi.kind.replace('_', ' ')}]` : `${t.terrain.replace('_', ' ')}`,
+      REGION_MAP[t.region].name,
+      `Qi ×${t.qiDensity}`,
+      `(${gx},${gy})`,
+    ];
+    if (npc) parts.unshift(`Click NPC: ${npc.name}`);
+    this.callbacks.onHoverInfo?.(parts.join(' · '));
   }
 
   private updateWeatherParticles(dtSec: number, weather: WeatherType): void {
@@ -241,7 +289,6 @@ export class WorldScene extends Phaser.Scene {
         p.x += 28 * dtSec;
         p.y += 58 * dtSec;
       }
-
       if (p.y > h) p.y = 0;
       if (p.y < 0) p.y = h;
       if (p.x > w) p.x = 0;
@@ -262,10 +309,9 @@ export class WorldScene extends Phaser.Scene {
     const dtSec = Math.min(0.05, delta / 1000);
     this.animTime += dtSec;
 
-    // Gentle floating breath on player sprite
     if (this.playerSprite) {
       const pIso = gridToIso(s.player.x, s.player.y);
-      this.playerSprite.setY(pIso.y + 4 + Math.sin(this.animTime * 2.8) * 1.8);
+      this.playerSprite.setY(pIso.y + 4 + Math.sin(this.animTime * 2.8) * 1.6);
     }
 
     this.updateWeatherParticles(dtSec, s.weather[s.player.region]);
@@ -280,19 +326,16 @@ export class WorldScene extends Phaser.Scene {
       else if (this.cursors?.right.isDown || this.wasd?.D.isDown) { dx += 1; dy -= 1; }
 
       if (dx !== 0 || dy !== 0) {
-        const res = this.engine.moveToTile(
-          Phaser.Math.Clamp(s.player.x + dx, 0, s.mapWidth - 1),
-          Phaser.Math.Clamp(s.player.y + dy, 0, s.mapHeight - 1),
-        );
+        const res = this.engine.moveToTile(s.player.x + dx, s.player.y + dy);
         if (res.moved) this.centerOnPlayer(true);
-        this.keyCooldown = 175;
+        this.keyCooldown = 170;
       }
     }
 
     const cam = this.cameras.main;
     if (
-      Math.abs(cam.scrollX - this.lastCamCenter.x) > 48 ||
-      Math.abs(cam.scrollY - this.lastCamCenter.y) > 48 ||
+      Math.abs(cam.scrollX - this.lastCamCenter.x) > 44 ||
+      Math.abs(cam.scrollY - this.lastCamCenter.y) > 44 ||
       cam.zoom !== this.lastCamCenter.zoom
     ) {
       this.refreshVisibleWorld(false);
@@ -306,19 +349,32 @@ export class WorldScene extends Phaser.Scene {
     this.playerSprite.setPosition(pIso.x, pIso.y + 4);
     this.playerSprite.setDepth(pIso.y + 1000);
 
-    for (const m of this.npcMarkers) m.destroy();
-    this.npcMarkers = [];
+    for (const entry of this.npcPool.values()) {
+      entry.marker.destroy();
+    }
+    this.npcPool.clear();
 
     for (const npc of s.npcs) {
       if (!npc.alive) continue;
-      const tile = getTile(s.tiles, npc.x, npc.y, s.mapWidth, s.mapHeight);
-      if (!tile || !tile.visible) continue;
+      if (Math.hypot(npc.x - s.player.x, npc.y - s.player.y) > 9) continue;
+      const tile = getOrGenerateTile(s, npc.x, npc.y);
+      if (!tile.visible) continue;
       const iso = gridToIso(npc.x, npc.y);
-      const color = npc.alignment === 'demonic' ? 0xc94c3c : npc.alignment === 'righteous' ? 0x56c79a : 0xd9b35b;
-      const dot = this.add.circle(iso.x + 12, iso.y - 6, 4.8, color, 0.95);
-      dot.setStrokeStyle(1.3, 0x121716);
-      dot.setDepth(iso.y + 980);
-      this.npcMarkers.push(dot);
+      const color = npc.alignment === 'demonic' ? 0xd9584c : npc.alignment === 'righteous' ? 0x56d9a6 : 0xe3c068;
+
+      const dot = this.add.circle(0, 0, 7, color, 0.96);
+      dot.setStrokeStyle(1.8, 0x101514);
+      const tag = this.add.text(0, -14, npc.name.split(' ')[0] ?? npc.name, {
+        fontFamily: 'Georgia, serif',
+        fontSize: '10px',
+        color: '#f7ead0',
+        backgroundColor: 'rgba(14,19,18,0.85)',
+        padding: { x: 3, y: 1 },
+      }).setOrigin(0.5, 1);
+
+      const container = this.add.container(iso.x, iso.y - 6, [dot, tag]);
+      container.setDepth(iso.y + 980);
+      this.npcPool.set(npc.id, { marker: container, npc });
     }
   }
 
@@ -329,7 +385,7 @@ export class WorldScene extends Phaser.Scene {
     this.lastCamCenter = { x: cam.scrollX, y: cam.scrollY, zoom: cam.zoom };
 
     const view = cam.worldView;
-    const pad = 120;
+    const pad = 128;
     const minX = view.x - pad;
     const maxX = view.x + view.width + pad;
     const minY = view.y - pad;
@@ -337,26 +393,24 @@ export class WorldScene extends Phaser.Scene {
 
     const neededTiles = new Set<string>();
     const neededPois = new Set<string>();
-
     const center = isoToGrid(view.centerX, view.centerY);
-    const radius = Math.min(34, Math.max(16, Math.ceil((Math.max(view.width, view.height) / cam.zoom) / 36)));
+    const radius = Math.min(28, Math.max(15, Math.ceil((Math.max(view.width, view.height) / cam.zoom) / 36)));
 
-    for (let gy = Math.max(0, center.gy - radius); gy <= Math.min(s.mapHeight - 1, center.gy + radius); gy++) {
-      for (let gx = Math.max(0, center.gx - radius); gx <= Math.min(s.mapWidth - 1, center.gx + radius); gx++) {
+    for (let gy = center.gy - radius; gy <= center.gy + radius; gy++) {
+      for (let gx = center.gx - radius; gx <= center.gx + radius; gx++) {
         const iso = gridToIso(gx, gy);
         if (iso.x < minX || iso.x > maxX || iso.y < minY || iso.y > maxY) continue;
-        const tile = getTile(s.tiles, gx, gy, s.mapWidth, s.mapHeight);
-        if (!tile) continue;
+        const tile = getOrGenerateTile(s, gx, gy);
 
         const key = `${gx},${gy}`;
         neededTiles.add(key);
-        const variant = (gx * 7 + gy * 13 + s.seed) & 3;
-        const texKey = `tile_${tile.terrain}_${variant % 3}`;
+        const variant = ((Math.abs(gx * 7 + gy * 13 + s.seed)) % 4);
+        const texKey = `tile_${tile.terrain}_${variant}`;
 
         let img = this.tilePool.get(key);
         if (!img) {
           img = this.add.image(iso.x, iso.y, texKey);
-          img.setOrigin(0.5, 0.48);
+          img.setOrigin(0.5, 0.44);
           this.tilePool.set(key, img);
         } else if (force) {
           img.setTexture(texKey);
@@ -364,38 +418,38 @@ export class WorldScene extends Phaser.Scene {
         img.setDepth(iso.y);
 
         if (!tile.explored) {
-          img.setTint(0x131817);
-          img.setAlpha(0.5);
+          img.setTint(0x131918);
+          img.setAlpha(0.52);
         } else if (!tile.visible) {
-          img.setTint(0x7c807c);
-          img.setAlpha(0.86);
+          img.setTint(0x888e8a);
+          img.setAlpha(0.88);
         } else {
           img.clearTint();
           img.setAlpha(1);
         }
 
         if (tile.poiId && tile.explored) {
-          const poi = s.pois.find((p) => p.id === tile.poiId);
+          const poi: PoiNode | undefined = s.pois.find((p) => p.id === tile.poiId);
           if (poi) {
             neededPois.add(poi.id);
             let entry = this.poiPool.get(poi.id);
             if (!entry) {
-              const sprite = this.add.image(iso.x, iso.y - 12, `poi_${poi.kind}`);
-              sprite.setOrigin(0.5, 0.72);
-              sprite.setDepth(iso.y + 50);
-              const label = this.add.text(iso.x, iso.y - 44, poi.name, {
+              const sprite = this.add.image(iso.x, iso.y - 10, `poi_${poi.kind}`);
+              sprite.setOrigin(0.5, 0.78);
+              sprite.setDepth(iso.y + 60);
+              const label = this.add.text(iso.x, iso.y - 54, poi.name, {
                 fontFamily: 'Georgia, serif',
                 fontSize: '11px',
-                color: '#f0e4c8',
-                backgroundColor: 'rgba(14, 19, 18, 0.84)',
+                color: '#f5e8ca',
+                backgroundColor: 'rgba(12, 17, 16, 0.88)',
                 padding: { x: 5, y: 2 },
               });
               label.setOrigin(0.5, 1);
-              label.setDepth(iso.y + 60);
+              label.setDepth(iso.y + 70);
               entry = { sprite, label };
               this.poiPool.set(poi.id, entry);
             }
-            const dim = tile.visible ? 1 : 0.65;
+            const dim = tile.visible ? 1 : 0.72;
             entry.sprite.setAlpha(dim);
             entry.label.setAlpha(dim);
           }

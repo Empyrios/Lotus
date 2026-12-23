@@ -145,6 +145,18 @@ export function createCombat(
       tone: 'crit',
     });
   }
+  // Apply poison/sabotage scheme effect on targeted NPC!
+  if (enemy.npcId && state.player.poisonedNpcIds.includes(enemy.npcId)) {
+    state.player.poisonedNpcIds = state.player.poisonedNpcIds.filter((id) => id !== enemy.npcId);
+    enemy.hp = Math.max(1, Math.round(enemy.hp * 0.62));
+    addOrRefreshStatus(enemy, 'poison', 4, Math.max(12, Math.round(enemy.maxHp * 0.05)));
+    addOrRefreshStatus(enemy, 'weaken', 3, 25);
+    startLogs.push({
+      turn: 1,
+      text: `${enemy.name} staggers from your poisoned tea! (Starts at 62% HP, Poisoned & Weakened)`,
+      tone: 'crit',
+    });
+  }
   const combat: CombatState = {
     id: `cbt_${state.uidCounter}`,
     turn: 1,
@@ -155,6 +167,7 @@ export function createCombat(
     result: 'ongoing',
     tribulationWave,
     tribulationTotalWaves,
+    surrenderAvailable: kind === 'normal' || kind === 'npc',
   };
   chooseEnemyIntent(combat, new SeededRNG(state.rngState ^ combat.turn));
   return combat;
@@ -398,7 +411,8 @@ export type PlayerCombatAction =
   | { type: 'defend' }
   | { type: 'technique'; techniqueId: string }
   | { type: 'item'; uid: string }
-  | { type: 'escape' };
+  | { type: 'escape' }
+  | { type: 'forfeit' };
 
 export function stepCombatTurn(
   state: GameState,
@@ -466,6 +480,19 @@ export function stepCombatTurn(
       inv.qty -= 1;
       if (inv.qty <= 0) state.player.inventory.splice(idx, 1);
     }
+  } else if (action.type === 'forfeit') {
+    const loss = Math.min(state.player.spiritStones, Math.round(state.player.spiritStones * 0.6));
+    state.player.spiritStones -= loss;
+    state.player.fame = Math.max(0, state.player.fame - 8);
+    state.player.stability = Math.max(10, state.player.stability - 12);
+    combat.log.push({
+      turn: combat.turn,
+      text: `You swallow your pride, toss ${loss} spirit stones into the dust, and beg for mercy to live another day.`,
+      tone: 'warn',
+    });
+    combat.result = 'escaped';
+    syncBackPlayerVitals(state, p);
+    return combat;
   } else if (action.type === 'escape') {
     if (combat.kind === 'tribulation') {
       combat.log.push({
@@ -579,36 +606,42 @@ export function resolveCombatRewards(
 
   if (combat.result === 'defeat') {
     const isHard = p.difficulty === 'unforgiving';
-    if (combat.kind === 'tribulation' && isHard) {
+    // Substitute Straw Puppet saves life once!
+    const dollIdx = p.inventory.findIndex((i) => i.itemId === 'substitute_doll' && i.qty > 0);
+    if (dollIdx >= 0) {
+      const doll = p.inventory[dollIdx]!;
+      doll.qty -= 1;
+      if (doll.qty <= 0) p.inventory.splice(dollIdx, 1);
+      p.hp = Math.max(1, Math.round(p.maxHp * 0.35));
+      p.stability = Math.max(15, p.stability - 12);
+      summaries.push('Your Soul-Substitute Straw Puppet shattered in a flash of pale ash, teleporting you clear of death!');
+      combat.rewardsSummary = summaries;
+      return summaries;
+    }
+
+    if (isHard && combat.kind !== 'spar') {
       p.dead = true;
-      p.deathReason = `Turned to ash beneath ${combat.enemy.name} during Heavenly Tribulation.`;
+      p.deathReason =
+        combat.kind === 'tribulation'
+          ? `Turned to ash beneath ${combat.enemy.name} during Heavenly Tribulation.`
+          : `Slain mercilessly by ${combat.enemy.name}. In this world, the weak feed the strong.`;
       summaries.push(`DAO FALL: ${p.deathReason}`);
       combat.rewardsSummary = summaries;
       return summaries;
     }
-    const stoneLoss = Math.min(p.spiritStones, Math.max(12, Math.round(p.spiritStones * (isHard ? 0.35 : 0.2))));
+    const stoneLoss = Math.min(p.spiritStones, Math.max(12, Math.round(p.spiritStones * 0.25)));
     p.spiritStones -= stoneLoss;
-    p.hp = Math.max(1, Math.round(p.maxHp * (isHard ? 0.14 : 0.25)));
-    p.stability = Math.max(10, p.stability - (isHard ? 18 : 12));
-    if (isHard) p.foundation = Math.max(20, p.foundation - 8);
+    p.hp = Math.max(1, Math.round(p.maxHp * 0.22));
+    p.stability = Math.max(10, p.stability - 12);
     p.injuries.push({
       id: `inj_def_${state.day}`,
       name: combat.kind === 'tribulation' ? 'Tribulation Scorch' : 'Crushed Meridians',
       severity: 'severe',
-      effectText: isHard ? '-22% combat stats until healed' : '-18% combat stats until healed',
-      daysToHeal: isHard ? 90 : 60,
-      statPenaltyPct: isHard ? 22 : 18,
+      effectText: '-18% combat stats until healed',
+      daysToHeal: 60,
+      statPenaltyPct: 18,
     });
-    let droppedNote = '';
-    if (isHard && p.inventory.length > 0 && rng.chance(0.45)) {
-      const equipped = new Set(Object.values(p.equipment));
-      const dropIdx = p.inventory.findIndex((i) => !equipped.has(i.uid));
-      if (dropIdx >= 0) {
-        const lost = p.inventory.splice(dropIdx, 1)[0]!;
-        droppedNote = ` Dropped ${getItemDef(lost.itemId)?.name ?? 'an item'}.`;
-      }
-    }
-    summaries.push(`Defeated! Lost ${stoneLoss} spirit stones and suffered severe injuries.${droppedNote}`);
+    summaries.push(`Defeated! Lost ${stoneLoss} spirit stones and suffered severe injuries.`);
     p.chronicle.push(`Day ${state.day}: Narrowly survived defeat against ${combat.enemy.name}.`);
     combat.rewardsSummary = summaries;
     return summaries;
@@ -670,6 +703,10 @@ export function resolveCombatRewards(
       p.fame += 6;
       p.karma = Math.max(-100, p.karma - 12);
       p.daoPoints += 8;
+      if (rng.chance(0.55)) {
+        addItemToPlayer(state, 'blood_core_shard', 1, true);
+        summaries.push('Harvested 1× Forbidden Blood-Core Shard from the corpse.');
+      }
       summaries.push(`Slew ${npc.name}! Claimed ${lootStones} spirit stones and +8 Dao insight.`);
       if (npc.factionId && state.factions[npc.factionId]) {
         state.factions[npc.factionId]!.playerReputation = Math.max(

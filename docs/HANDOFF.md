@@ -1,26 +1,21 @@
 # Lotus — Agent Handoff
 
-## Current State (v0.2.0)
+## Current State (v0.3.0)
 
+- **Live Website**: https://empyrios.github.io/Lotus/ (deployed via GitHub Actions on every push to `main`).
 - **Branch**: `main` (`https://github.com/Empyrios/Lotus`)
-- **Build & Test Status**: Passing (`npx.cmd tsc --noEmit`, `npm.cmd test` — 6 files / 14 tests, `npm.cmd run build`).
-- **Save Version**: `SAVE_VERSION = 2` (includes automatic migration from v1 saves).
-- **Major v0.2.0 Additions**:
-  - Layered procedural Xianxia SVG **Custom Portrait Studio** (`src/data/portraits.ts`, `src/ui/portraitGen.ts`) integrated across Character Creation, HUD, Character Chronicle, Combat Arena, Encounter NPC cards, and NPC Directory.
-  - Expansive **`144×144` seeded Voronoi 9-region continent** (`20,736` tiles) with winding rivers, connecting roads, **92 POIs** (28 anchors + 64 procedural), and **72 persistent NPCs**.
-  - Upgraded Phaser 3 graphics (`src/phaser/textureGen.ts`, `src/phaser/WorldScene.ts`): 3 ink-wash variants per terrain, strata cliff edges, detailed 2-tier Xianxia pavilions/secret-realm portals, live weather particle overlay, bobbing player aura, and 2-finger pinch-to-zoom.
-  - **Unforgiving Difficulty Mode** (default): tougher enemies (+26% HP / +24% ATK), Boss Phase 2 enrage, harsher realm suppression, slower meditation (~56%), tougher breakthroughs, tighter economy (`1.32×` buy / `0.42×` sell), item loss risk on defeat, and **Dao Fall / Game Over**.
-  - **Activities System** (`src/systems/activities.ts`, `src/ui/activitiesPanel.ts`): 4-tier Hunt Board, Gather/Mine with ambush risk, multi-depth push-your-luck **Ruin Delve**, Arena Pit, Dao Study across all 16 paths, Body Tempering, Warded Inn Rest, and **Schemes** (Ambush Prep, Scout Rivals, False Rumours, Extort).
-  - **60+ Handcrafted Encounters + Procedural Synthesizer** (`src/data/encounters.ts`, `src/data/encounters_extra.ts`, `src/systems/encounters.ts`).
-  - **Interactive 7-Step Opening Tutorial** (`src/ui/tutorial.ts`) with auto-advance on actions, Next, Skip, and starter gift.
+- **Save Version**: `SAVE_VERSION = 3` (automatic migrations v1 → v2 → v3).
+- **Major v0.3.0 Additions**:
+  - **Nano Banana 2.5D Sumi-e Ink-Pixel Art** (`public/assets/sprites/`): 14 generated high-res painted textures & pre-keyed transparent architectural POIs (`terrain_plains`, `forest`, `mountain`, `water`, `snow`, `spirit_vein`, `ruins`, `volcanic`, `forbidden`, `poi_sect`, `city`, `village`, `ruins`, `realm`), sliced into 4 non-repeating flipped isometric variants per terrain (`src/phaser/textureGen.ts`).
+  - **Near-Infinite Streaming Chunk World** (`src/systems/worldChunks.ts`): Deterministic `16×16` chunks with tiled Voronoi 9-region biomes, infinite ridge-noise rivers, outward-scaling Danger/Qi, dynamic POI & NPC spawning, and cross-chunk A* pathfinding (`findPathInfinite`).
+  - **Direct In-World Interaction** (`src/phaser/WorldScene.ts`, `src/ui/app.ts`): Click visible POIs or NPCs directly on the map, hover tile inspector (desktop), and always-visible **In-World Context Bar** with instant actions (`Market`, `Auction`, `Delve Ruin`, `Inn Rest`, `Harvest`, `NPC`).
+  - **Ruthless *Reverend Insanity* Difficulty & Schemes** (`src/systems/schemes.ts`, `src/systems/cultivation.ts`, `src/systems/combat.ts`):
+    - Major breakthroughs require **scarce catalyst items** (`qi_pill_minor` → `dawn_lotus_pill`).
+    - Defeat in life-and-death combat on `Unforgiving` causes **true Dao Fall death** unless protected by a **Soul-Substitute Straw Puppet** (`substitute_doll`) or escaping via **Beg & Forfeit (60% Stones)**.
+    - Failed unstable breakthroughs risk **Aperture Shatter death**.
+    - Full schemes: **Investigate**, **Poison Tea** (starts foe at 62% HP, poisoned & weakened), **Blackmail**, **Frame Rival**, **Forbidden Blood-Core Extraction**, and **Bounty Level** ambush hunters.
 
 ## Known Environment Notes
 
 - On Windows PowerShell 5.1, run `npm.cmd` / `npx.cmd` instead of `npm` / `npx`. Use `;` instead of `&&`.
-
-## Recommended Next Steps
-
-1. Expand handcrafted encounters past 120+ with multi-stage sect war arcs and NPC revenge quests.
-2. Add Web Audio procedural guzheng/wind/thunder SFX and mute toggle in Settings.
-3. Add A* path preview dots drawn along the isometric map before movement completes.
-4. Render live faction territory overlays and secret realm countdown markers directly on the Continent Map canvas.
+- Image generation quota hit 429 after 14/19 sprites; remaining `terrain_desert`, `terrain_swamp`, `poi_altar`, `player_sprite`, and `npc_sprite` currently use tinted Nano Banana variants / layered procedural character sprite. When quota resets, regenerate those 5 straight into `public/assets/sprites/`!

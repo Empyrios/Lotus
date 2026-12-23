@@ -13,6 +13,7 @@ import { canCraftRecipe } from '../systems/crafting';
 import { getMarketStock, getRegionalPrice } from '../systems/economy';
 import { RANK_LABELS } from '../systems/factions';
 import { getEstimatedNpcRealm } from '../systems/npcSim';
+import { CHUNK_SIZE, chunkKey, tileToChunk } from '../systems/worldChunks';
 import { h } from './helpers';
 import { renderPortraitSvg } from './portraitGen';
 
@@ -22,10 +23,17 @@ export function renderWorldMapPanel(engine: GameEngine, onClose: () => void): HT
 
   const canvas = h('canvas', { className: 'world-map-canvas', width: 588, height: 378 }) as HTMLCanvasElement;
   const ctx = canvas.getContext('2d')!;
-  const sx = canvas.width / s.mapWidth;
-  const sy = canvas.height / s.mapHeight;
+  ctx.fillStyle = '#0e1413';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-  // Render tiles
+  // Render dynamic view centered around the player spanning 112×72 tiles of infinite space
+  const viewW = 112;
+  const viewH = 72;
+  const startX = s.player.x - Math.floor(viewW / 2);
+  const startY = s.player.y - Math.floor(viewH / 2);
+  const sx = canvas.width / viewW;
+  const sy = canvas.height / viewH;
+
   const terrainColor: Record<string, string> = {
     plains: '#3c5244',
     forest: '#284237',
@@ -40,33 +48,36 @@ export function renderWorldMapPanel(engine: GameEngine, onClose: () => void): HT
     volcanic: '#4a2c26',
   };
 
-  for (let y = 0; y < s.mapHeight; y++) {
-    for (let x = 0; x < s.mapWidth; x++) {
-      const t = s.tiles[y * s.mapWidth + x]!;
-      ctx.fillStyle = t.explored ? (terrainColor[t.terrain] ?? '#333') : '#121716';
-      ctx.fillRect(x * sx, y * sy, Math.ceil(sx), Math.ceil(sy));
+  for (let dy = 0; dy < viewH; dy++) {
+    for (let dx = 0; dx < viewW; dx++) {
+      const wx = startX + dx;
+      const wy = startY + dy;
+      const { cx, cy, lx, ly } = tileToChunk(wx, wy);
+      const ch = s.chunks[chunkKey(cx, cy)];
+      const t = ch?.tiles[ly * CHUNK_SIZE + lx];
+      if (!t || !t.explored) continue;
+      ctx.fillStyle = terrainColor[t.terrain] ?? '#333';
+      ctx.fillRect(dx * sx, dy * sy, Math.ceil(sx), Math.ceil(sy));
     }
   }
 
-  // Discovered POIs
   for (const poi of s.pois) {
     if (!poi.discovered) continue;
-    ctx.fillStyle = poi.isSecretRealm && poi.openState === 'open'
-      ? '#c89cff'
-      : poi.kind === 'sect_hq'
-        ? '#5ee0b2'
-        : '#e8c76f';
+    const px = (poi.x - startX) * sx;
+    const py = (poi.y - startY) * sy;
+    if (px < 0 || py < 0 || px > canvas.width || py > canvas.height) continue;
+    ctx.fillStyle = poi.isSecretRealm ? '#c89cff' : poi.kind === 'sect_hq' ? '#5ee0b2' : '#e8c76f';
     ctx.beginPath();
-    ctx.arc(poi.x * sx, poi.y * sy, 4.5, 0, Math.PI * 2);
+    ctx.arc(px, py, 4.5, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Player dot
+  // Player dot centered
   ctx.fillStyle = '#ffffff';
   ctx.strokeStyle = '#c9a45c';
   ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.arc(s.player.x * sx, s.player.y * sy, 6, 0, Math.PI * 2);
+  ctx.arc(canvas.width / 2, canvas.height / 2, 6, 0, Math.PI * 2);
   ctx.fill();
   ctx.stroke();
 
@@ -80,7 +91,7 @@ export function renderWorldMapPanel(engine: GameEngine, onClose: () => void): HT
   );
   body.appendChild(
     h('div', { className: 'muted spacer-top' }, [
-      'Click any discovered landmark below to fast travel across the 144×144 Nine-Petal Continent (consumes travel days).',
+      `Infinite World · Explored Chunks: ${Object.keys(s.chunks).length} · Click any discovered landmark to Fast Travel.`,
     ]),
   );
 
@@ -100,7 +111,7 @@ export function renderWorldMapPanel(engine: GameEngine, onClose: () => void): HT
       h('div', { className: 'card' }, [
         h('div', { className: 'card-title' }, [`${poi.name}${status}`]),
         h('div', { className: 'muted' }, [
-          `${REGION_MAP[poi.region].name} · Danger ${poi.dangerLevel} · Qi +${poi.qiBonus}`,
+          `${REGION_MAP[poi.region].name} · (${poi.x},${poi.y}) · Danger ${poi.dangerLevel} · Qi +${poi.qiBonus}`,
         ]),
         h('div', { className: 'spacer-top' }, [btn]),
       ]),
@@ -154,20 +165,19 @@ export function renderNpcDirectoryPanel(engine: GameEngine, onClose: () => void)
       h('div', { className: 'stat-row' }, ['Wealth', `${npc.spiritStones} stones`]),
     ]);
     const actions = h('div', { className: 'row-flex spacer-top' });
-    const mk = (label: string, act: 'talk' | 'gift' | 'spar' | 'ambush' | 'rumour', cls = 'btn btn-sm') => {
+    const mk = (label: string, fn: () => void, cls = 'btn btn-sm') => {
       const b = h('button', { className: cls }, [label]);
-      b.addEventListener('click', () => {
-        engine.interactNpc(npc.id, act);
-        if (act === 'spar' || act === 'ambush') onClose();
-      });
+      b.addEventListener('click', fn);
       return b;
     };
     actions.append(
-      mk('Talk', 'talk'),
-      mk('Gift 30', 'gift'),
-      mk('Rumour', 'rumour'),
-      mk('Spar', 'spar', 'btn btn-jade btn-sm'),
-      mk('Ambush', 'ambush', 'btn btn-danger btn-sm'),
+      mk('Talk', () => engine.interactNpc(npc.id, 'talk')),
+      mk('Investigate', () => engine.schemeInvestigate(npc.id), 'btn btn-jade btn-sm'),
+      mk(s.player.poisonedNpcIds.includes(npc.id) ? 'Poisoned' : 'Poison', () => engine.schemePoison(npc.id), 'btn btn-gold btn-sm'),
+      ...(s.player.blackmailNpcIds.includes(npc.id) ? [mk('Blackmail!', () => engine.schemeBlackmail(npc.id), 'btn btn-danger btn-sm')] : []),
+      mk('Frame', () => engine.schemeFrame(npc.id), 'btn btn-gold btn-sm'),
+      mk('Spar', () => { engine.interactNpc(npc.id, 'spar'); onClose(); }, 'btn btn-jade btn-sm'),
+      mk('Ambush', () => { engine.interactNpc(npc.id, 'ambush'); onClose(); }, 'btn btn-danger btn-sm'),
     );
     card.appendChild(actions);
     grid.appendChild(card);

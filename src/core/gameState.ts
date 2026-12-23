@@ -79,8 +79,16 @@ import {
 } from '../systems/factions';
 import { advanceInnerGrotto, setGrottoTimeDilation, upgradeGrottoFeature } from '../systems/grotto';
 import { generateInitialNpcs, simulateLivingWorld } from '../systems/npcSim';
-import { findPath, type GridPoint } from '../systems/pathfinding';
-import { generateWorld, getTile, revealFogAround } from '../systems/worldGen';
+import {
+  craftSubstituteDoll,
+  extractBloodCore,
+  schemeBlackmailNpc,
+  schemeFrameNpc,
+  schemeInvestigateNpc,
+  schemePoisonNpc,
+} from '../systems/schemes';
+import { findPathInfinite, type GridPoint } from '../systems/pathfinding';
+import { generateChunk, getOrGenerateTile, revealInfiniteFog } from '../systems/worldChunks';
 
 export interface NewCharacterConfig {
   name: string;
@@ -157,26 +165,13 @@ export class GameEngine {
 
     const bg = BACKGROUND_MAP[cfg.backgroundId] ?? BACKGROUND_MAP['village_orphan']!;
     const cons = CONSTITUTION_MAP[cfg.constitutionId] ?? CONSTITUTION_MAP['ordinary_vessel']!;
-    const world = generateWorld(seed);
-    const factions = buildInitialFactions(world.pois);
-    const npcs = generateInitialNpcs(seed, world.pois, 72);
+    const factions = buildInitialFactions([]);
+    const difficulty: DifficultyMode = cfg.difficulty ?? 'unforgiving';
+    const portrait: PortraitConfig =
+      cfg.portrait ?? defaultPortraitForBackground(bg.id, cfg.gender, cfg.primaryPath);
 
-    // Assign faction leaders & member rosters
-    for (const npc of npcs) {
-      if (npc.factionId && factions[npc.factionId]) {
-        const fac = factions[npc.factionId]!;
-        fac.memberNpcIds.push(npc.id);
-        if (npc.rank === 'sect_master') {
-          fac.leaderNpcId = npc.id;
-        }
-      }
-    }
-
-    // Spawn player at safe village/city inside starting region
-    const spawnPoi =
-      world.pois.find((p) => p.region === bg.startingRegion && (p.kind === 'village' || p.kind === 'city')) ??
-      world.pois.find((p) => p.region === bg.startingRegion) ??
-      world.pois[0]!;
+    const pathMastery = Object.fromEntries(ALL_PATH_IDS.map((p) => [p, 0])) as Record<PathId, number>;
+    pathMastery[cfg.primaryPath] = 10;
 
     const baseAttrs: Attributes = {
       strength: 8 + (bg.attrBonus.strength ?? 0) + (cons.attrBonus.strength ?? 0),
@@ -187,13 +182,6 @@ export class GameEngine {
       charisma: 8 + (bg.attrBonus.charisma ?? 0) + (cons.attrBonus.charisma ?? 0),
       luck: 8 + (bg.attrBonus.luck ?? 0) + (cons.attrBonus.luck ?? 0),
     };
-
-    const pathMastery = Object.fromEntries(ALL_PATH_IDS.map((p) => [p, 0])) as Record<PathId, number>;
-    pathMastery[cfg.primaryPath] = 10;
-
-    const difficulty: DifficultyMode = cfg.difficulty ?? 'unforgiving';
-    const portrait: PortraitConfig =
-      cfg.portrait ?? defaultPortraitForBackground(bg.id, cfg.gender, cfg.primaryPath);
 
     const player: PlayerState = {
       name: cfg.name.trim() || 'Lin Fan',
@@ -225,14 +213,14 @@ export class GameEngine {
       soul: 90,
       maxSoul: 90,
       attributes: baseAttrs,
-      spiritStones: difficulty === 'unforgiving' ? Math.max(15, Math.round(bg.startingStones * 0.72)) : bg.startingStones,
+      spiritStones: difficulty === 'unforgiving' ? Math.max(15, Math.round(bg.startingStones * 0.65)) : bg.startingStones,
       immortalStones: 0,
       karma: bg.karmaBonus,
       fame: bg.fameBonus,
       concealedRealm: false,
-      x: spawnPoi.x,
-      y: spawnPoi.y,
-      region: spawnPoi.region,
+      x: 0,
+      y: 1,
+      region: 'verdant_mist',
       factionId: bg.startingFaction ?? null,
       inventory: [],
       equipment: { weapon: null, armor: null, artifact: null, robe: null, talisman: null },
@@ -245,7 +233,10 @@ export class GameEngine {
       flags: {},
       completedEncounters: [],
       kills: 0,
-      chronicle: [`Year 1: ${cfg.name.trim() || 'Lin Fan'} began the cultivation journey at ${spawnPoi.name}. ${bg.hook}`],
+      bountyLevel: 0,
+      poisonedNpcIds: [],
+      blackmailNpcIds: [],
+      chronicle: [`Year 1: ${cfg.name.trim() || 'Lin Fan'} stepped onto the Nine-Petal Continent at Pine-Mist Village. ${bg.hook}`],
       activeMission: null,
       grotto: {
         unlocked: false,
@@ -275,28 +266,29 @@ export class GameEngine {
       seedLabel,
       day: 0,
       weather,
-      mapWidth: world.width,
-      mapHeight: world.height,
-      tiles: world.tiles,
-      pois: world.pois,
+      mapWidth: 0,
+      mapHeight: 0,
+      tiles: [],
+      chunks: {},
+      pois: [],
       player,
-      npcs,
+      npcs: [],
       factions,
       history: [
         {
           id: 'hist_0_start',
           day: 0,
           category: 'player',
-          region: spawnPoi.region,
-          text: `The Nine-Petal Continent turns another season. ${player.name} sets foot upon ${spawnPoi.name}.`,
+          region: 'verdant_mist',
+          text: `The Nine-Petal Continent stretches infinitely beyond the mist. ${player.name} begins at Pine-Mist Village.`,
         },
       ],
       rumours: [
         {
           id: 'rum_init_1',
           day: 0,
-          title: 'Secret Realm Cycles',
-          text: 'Ancient pocket realms across the continent open on fixed multi-year cycles. Check the World Map regularly.',
+          title: 'Infinite World & Realm Catalysts',
+          text: 'Every major breakthrough demands scarce catalyst pills. Explore outward—danger and Qi density rise endlessly with distance.',
           accuracy: 'true',
           verified: true,
         },
@@ -312,6 +304,27 @@ export class GameEngine {
       uidCounter: 1,
       settings: { textSize: 'normal', animations: true, autosave: true },
     };
+
+    // Pre-generate starting 3×3 chunks around (0, 0) for instant lush vistas & starter POIs
+    for (let cy = -1; cy <= 1; cy++) {
+      for (let cx = -1; cx <= 1; cx++) {
+        generateChunk(this.state, cx, cy);
+      }
+    }
+
+    const npcs = generateInitialNpcs(seed, this.state.pois, 72);
+    this.state.npcs = npcs;
+    for (const npc of npcs) {
+      if (npc.factionId && factions[npc.factionId]) {
+        const fac = factions[npc.factionId]!;
+        fac.memberNpcIds.push(npc.id);
+        if (npc.rank === 'sect_master') fac.leaderNpcId = npc.id;
+      }
+    }
+    // Keep 3 visible starter NPCs right near Pine-Mist Village so players can click & scheme immediately!
+    if (npcs[0]) { npcs[0].x = 2; npcs[0].y = 1; npcs[0].metPlayer = true; }
+    if (npcs[1]) { npcs[1].x = -2; npcs[1].y = 2; npcs[1].metPlayer = true; }
+    if (npcs[2]) { npcs[2].x = 3; npcs[2].y = -2; npcs[2].metPlayer = true; }
 
     // Add starting items & auto-equip gear
     for (const si of bg.startingItems) {
@@ -334,7 +347,7 @@ export class GameEngine {
     player.qi = player.maxQi;
     player.soul = player.maxSoul;
 
-    revealFogAround(this.state.tiles, this.state.pois, player.x, player.y, 7, world.width, world.height);
+    revealInfiniteFog(this.state, 0, 0, 8);
     this.autosave();
     this.emitState();
     return this.state;
@@ -390,8 +403,8 @@ export class GameEngine {
     const s = this.currentState;
     if (s.activeCombat || s.activeEncounter) return { moved: false, path: [] };
     const realm = getRealmDef(s.player.realm);
-    const path = findPath(
-      s.tiles,
+    const path = findPathInfinite(
+      s,
       { x: s.player.x, y: s.player.y },
       { x: gx, y: gy },
       {
@@ -399,8 +412,6 @@ export class GameEngine {
         primaryPath: s.player.primaryPath,
         secondaryPath: s.player.secondaryPath,
       },
-      s.mapWidth,
-      s.mapHeight,
     );
     if (path.length === 0) return { moved: false, path: [] };
 
@@ -410,12 +421,10 @@ export class GameEngine {
     const prevY = s.player.y;
     s.player.x = dest.x;
     s.player.y = dest.y;
-    const tile = getTile(s.tiles, dest.x, dest.y, s.mapWidth, s.mapHeight);
-    if (tile) {
-      s.player.region = tile.region;
-    }
-    const vision = realm.canFly ? 9 : 7;
-    revealFogAround(s.tiles, s.pois, dest.x, dest.y, vision, s.mapWidth, s.mapHeight, prevX, prevY);
+    const tile = getOrGenerateTile(s, dest.x, dest.y);
+    s.player.region = tile.region;
+    const vision = realm.canFly ? 10 : 8;
+    revealInfiniteFog(s, dest.x, dest.y, vision, prevX, prevY);
     this.advanceTime(travelDays);
 
     if (!s.player.tutorialDone && s.player.tutorialStep === 0) {
@@ -424,15 +433,20 @@ export class GameEngine {
 
     this.events.emit('player:moved', { x: dest.x, y: dest.y, path });
 
-    // Higher organic encounter chance on Unforgiving mode
-    if (path.length >= 3 && this.rng.chance(s.player.difficulty === 'unforgiving' ? 0.36 : 0.28)) {
-      if (this.rng.chance(0.22)) {
+    // Hostile grudge/bounty ambush chance!
+    if (path.length >= 2 && s.player.bountyLevel >= 2 && this.rng.chance(0.18 + s.player.bountyLevel * 0.04)) {
+      const hunter = ENEMIES.find((e) => e.kind === 'human' && getRealmDef(e.realm).index >= getRealmDef(s.player.realm).index) ?? ENEMIES[1]!;
+      s.activeCombat = createCombat(s, buildEnemyCombatant(hunter, 1.08), 'normal');
+      this.toast(`Bounty Hunter (${hunter.name}) ambushes you for your crimson deeds!`, 'danger');
+      this.events.emit('combat:opened', s.activeCombat);
+    } else if (path.length >= 3 && this.rng.chance(s.player.difficulty === 'unforgiving' ? 0.36 : 0.28)) {
+      if (this.rng.chance(0.24)) {
         const proc = synthesizeProceduralEncounter(s, this.rng);
         if (proc) this.events.emit('encounter:opened', proc);
       } else {
         const enc = selectRandomEncounter(s, this.rng);
         if (enc) {
-          const active = openEncounter(s, enc, this.rng, tile?.poiId);
+          const active = openEncounter(s, enc, this.rng, tile.poiId);
           this.events.emit('encounter:opened', active);
         }
       }
@@ -452,7 +466,7 @@ export class GameEngine {
     s.player.x = poi.x;
     s.player.y = poi.y;
     s.player.region = poi.region;
-    revealFogAround(s.tiles, s.pois, poi.x, poi.y, 8, s.mapWidth, s.mapHeight);
+    revealInfiniteFog(s, poi.x, poi.y, 9);
     this.advanceTime(travelDays);
     this.events.emit('player:moved', { x: poi.x, y: poi.y, path: [{ x: poi.x, y: poi.y }] });
     this.toast(`Traveled to ${poi.name} (${travelDays}d).`, 'info');
@@ -467,8 +481,8 @@ export class GameEngine {
     if (!s.player.tutorialDone && s.player.tutorialStep === 1) {
       s.player.tutorialStep = 2;
     }
-    const tile = getTile(s.tiles, s.player.x, s.player.y, s.mapWidth, s.mapHeight);
-    const poi = tile?.poiId ? s.pois.find((p) => p.id === tile.poiId) : undefined;
+    const tile = getOrGenerateTile(s, s.player.x, s.player.y);
+    const poi = tile.poiId ? s.pois.find((p) => p.id === tile.poiId) : undefined;
     this.advanceTime(2);
 
     // Harvest resources occasionally
@@ -557,10 +571,17 @@ export class GameEngine {
       }
     }
 
-    // Major realm breakthrough
+    // Major realm breakthrough — consumes scarce catalyst item on Unforgiving!
     const nextRealm = getNextRealm(p.realm);
     if (!nextRealm) return 'Already at peak realm.';
     p.spiritStones -= check.stoneCost;
+    if (check.catalystItemId && p.difficulty === 'unforgiving') {
+      const cIdx = p.inventory.findIndex((i) => i.itemId === check.catalystItemId && i.qty > 0);
+      if (cIdx >= 0) {
+        p.inventory[cIdx]!.qty -= 1;
+        if (p.inventory[cIdx]!.qty <= 0) p.inventory.splice(cIdx, 1);
+      }
+    }
 
     if (check.requiresTribulation) {
       const tribEnemyId =
@@ -592,10 +613,17 @@ export class GameEngine {
       this.emitState();
       return msg;
     } else {
-      p.qiProgress = 60;
-      p.foundation = Math.max(30, p.foundation - 10);
-      p.stability = Math.max(20, p.stability - 14);
-      const msg = `Breakthrough to ${nextRealm.name} failed! Foundation shaken (-10).`;
+      p.qiProgress = 40;
+      p.foundation = Math.max(20, p.foundation - 14);
+      p.stability = Math.max(15, p.stability - 18);
+      if (p.difficulty === 'unforgiving' && p.stability < 35 && this.rng.chance(0.45)) {
+        p.dead = true;
+        p.deathReason = `Aperture shattered catastrophically while forcing ${nextRealm.name}!`;
+        this.toast(`DAO FALL: ${p.deathReason}`, 'danger');
+        this.emitState();
+        return p.deathReason;
+      }
+      const msg = `Breakthrough to ${nextRealm.name} failed! Foundation cracked (-14) and Stability plummeted (-18).`;
       this.toast(msg, 'danger');
       this.emitState();
       return msg;
@@ -1069,6 +1097,56 @@ export class GameEngine {
   activityBodyTemper = () => {
     const s = this.currentState;
     const r = performBodyTempering(s, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+
+  // Deep Reverend-Insanity-style Schemes
+  schemeInvestigate = (npcId: string) => {
+    const s = this.currentState;
+    const r = schemeInvestigateNpc(s, npcId, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  schemePoison = (npcId: string) => {
+    const s = this.currentState;
+    const r = schemePoisonNpc(s, npcId, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'warn' : 'info');
+    this.emitState();
+    return r;
+  };
+  schemeBlackmail = (npcId: string) => {
+    const s = this.currentState;
+    const r = schemeBlackmailNpc(s, npcId);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  schemeFrame = (npcId: string) => {
+    const s = this.currentState;
+    const r = schemeFrameNpc(s, npcId, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  schemeExtractBloodCore = () => {
+    const s = this.currentState;
+    const r = extractBloodCore(s);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'warn' : 'info');
+    this.emitState();
+    return r;
+  };
+  schemeCraftDoll = () => {
+    const s = this.currentState;
+    const r = craftSubstituteDoll(s);
     if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
     this.toast(r.message, r.ok ? 'good' : 'warn');
     this.emitState();

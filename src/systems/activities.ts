@@ -6,7 +6,7 @@ import { PATH_MAP } from '../data/paths';
 import { getRealmDef } from '../data/realms';
 import { addItemToPlayer, buildEnemyCombatant, createCombat } from './combat';
 import { syncPlayerDerivedStats } from './cultivation';
-import { getTile } from './worldGen';
+import { getOrGenerateTile } from './worldChunks';
 
 export interface ActivityOutcome {
   ok: boolean;
@@ -40,7 +40,7 @@ export function performHuntActivity(
 
 export function performGatherActivity(state: GameState, rng: SeededRNG): ActivityOutcome {
   const p = state.player;
-  const tile = getTile(state.tiles, p.x, p.y, state.mapWidth, state.mapHeight);
+  const tile = getOrGenerateTile(state, p.x, p.y);
   const poi = tile?.poiId ? state.pois.find((x) => x.id === tile.poiId) : undefined;
   const pool =
     poi && poi.resourceItemIds.length > 0
@@ -94,7 +94,7 @@ export function performGatherActivity(state: GameState, rng: SeededRNG): Activit
 
 export function startRuinDelve(state: GameState): ActivityOutcome {
   const p = state.player;
-  const tile = getTile(state.tiles, p.x, p.y, state.mapWidth, state.mapHeight);
+  const tile = getOrGenerateTile(state, p.x, p.y);
   const poi = tile?.poiId ? state.pois.find((x) => x.id === tile.poiId) : undefined;
   const name = poi ? poi.name : `Forgotten ${p.region.replace('_', ' ')} Cellar`;
   const danger = poi ? poi.dangerLevel : Math.max(1, getRealmDef(p.realm).index + 1);

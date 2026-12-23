@@ -145,6 +145,11 @@ export function renderActivitiesPanel(engine: GameEngine, onClose: () => void): 
       return h('div', { className: 'card' }, [h('div', { className: 'card-title' }, [title]), h('div', { className: 'muted' }, [desc]), b]);
     };
 
+    const dollBtn = h('button', { className: 'btn btn-gold btn-sm spacer-top', disabled: p.spiritStones < 450 }, ['Weave Straw Puppet (450 Stones)']);
+    dollBtn.addEventListener('click', () => engine.schemeCraftDoll());
+    const coreBtn = h('button', { className: 'btn btn-danger btn-sm spacer-top' }, ['Consume Blood-Core Shard']);
+    coreBtn.addEventListener('click', () => engine.schemeExtractBloodCore());
+
     grid.append(
       mkScheme(
         'Formation Ambush Prep',
@@ -152,6 +157,16 @@ export function renderActivitiesPanel(engine: GameEngine, onClose: () => void): 
         'Lay Ambush Stakes (35)',
         'ambush_prep',
       ),
+      h('div', { className: 'card' }, [
+        h('div', { className: 'card-title' }, ['Soul-Substitute Straw Puppet']),
+        h('div', { className: 'muted' }, ['Essential insurance on Unforgiving mode: shatters to teleport you out alive on fatal defeat.']),
+        dollBtn,
+      ]),
+      h('div', { className: 'card' }, [
+        h('div', { className: 'card-title' }, ['Forbidden Blood-Core Extraction']),
+        h('div', { className: 'muted' }, ['Consume a Blood-Core Shard for +36% Qi progress at the cost of Foundation, Stability, and Bounty!']),
+        coreBtn,
+      ]),
       mkScheme('Scout Local Rivals', 'Unmask concealed cultivators roaming this region (6d).', 'Scout Region (Free)', 'scout_rivals', 'btn btn-jade btn-sm spacer-top'),
       mkScheme('Spread False Rumours', 'Bribe whispers (20 stones) to sabotage rival sect morale and raise infamy.', 'Plant Rumour (20)', 'false_rumour'),
       mkScheme('Extort Smugglers', 'Ruthlessly shake down roadside traders for spirit stones (high risk & karma loss).', 'Extort (4d)', 'extort', 'btn btn-danger btn-sm spacer-top'),

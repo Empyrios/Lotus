@@ -1952,6 +1952,27 @@ export const ITEMS: readonly ItemDef[] = [
     effect: { addLifespanYears: 500, repairFoundation: 50, stabilizeQi: 50, grantQi: 95, addDao: 60 },
     description: 'Crowning masterpiece of Alchemy. Even immortals weep to glimpse one.',
   },
+  {
+    id: 'substitute_doll',
+    name: 'Soul-Substitute Straw Puppet',
+    category: 'treasure',
+    rarity: 'heaven',
+    value: 820,
+    stackable: true,
+    tags: ['revive'],
+    description: 'An eerie charm bound with hair and grave-ash. When fatal damage claims you in life-and-death combat, this puppet shatters in your stead and teleports you out alive.',
+  },
+  {
+    id: 'blood_core_shard',
+    name: 'Forbidden Blood-Core Shard',
+    category: 'material',
+    rarity: 'earth',
+    value: 240,
+    path: 'blood',
+    stackable: true,
+    effect: { grantQi: 36, stabilityPenalty: 12 },
+    description: 'Crushed demonic essence ripped from slain cultivators. Forces terrifying progress at the price of foundation purity and righteous kill-orders.',
+  },
 ];
 
 export const ITEM_MAP: Record<string, ItemDef> = Object.fromEntries(

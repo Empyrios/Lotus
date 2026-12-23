@@ -67,13 +67,14 @@ describe('Cultivation & Progression', () => {
     expect(check.ready).toBe(true);
     expect(check.isMajor).toBe(false);
 
-    // Push to peak mortal and break into Qi Awakening
+    // Push to peak mortal and check catalyst requirement on Unforgiving mode
     p.substage = 3;
     p.daoPoints = 20;
     p.spiritStones = 100;
     const major = evaluateBreakthrough(p);
     expect(major.ready).toBe(true);
     expect(major.isMajor).toBe(true);
+    expect(major.catalystItemId).toBe('qi_pill_minor');
     expect(major.requiresTribulation).toBe(false);
   });
 });

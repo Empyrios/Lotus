@@ -218,6 +218,12 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
     flee.disabled = c.kind === 'tribulation';
     flee.addEventListener('click', () => engine.combatAction({ type: 'escape' }));
     utilRow.appendChild(flee);
+
+    if (c.surrenderAvailable) {
+      const forfeit = h('button', { className: 'btn btn-sm' }, ['Beg & Forfeit (60% Stones)']);
+      forfeit.addEventListener('click', () => engine.combatAction({ type: 'forfeit' }));
+      utilRow.appendChild(forfeit);
+    }
     body.appendChild(utilRow);
   }
 

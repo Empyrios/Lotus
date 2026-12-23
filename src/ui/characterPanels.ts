@@ -6,7 +6,7 @@ import { formatRealmLabel, getRealmDef } from '../data/realms';
 import { getTechniqueDef } from '../data/techniques';
 import { BACKGROUND_MAP, CONSTITUTION_MAP, SPIRIT_ROOT_MAP, TITLE_MAP } from '../data/traits';
 import { evaluateBreakthrough } from '../systems/cultivation';
-import { getTile } from '../systems/worldGen';
+import { getOrGenerateTile } from '../systems/worldChunks';
 import { bar, h } from './helpers';
 import { renderPortraitSvg } from './portraitGen';
 
@@ -16,7 +16,7 @@ export function renderCultivationPanel(engine: GameEngine, onClose: () => void):
   const stats = engine.getStats();
   const realm = getRealmDef(p.realm);
   const bt = evaluateBreakthrough(p);
-  const tile = getTile(s.tiles, p.x, p.y, s.mapWidth, s.mapHeight);
+  const tile = getOrGenerateTile(s, p.x, p.y);
 
   let mode: 'balanced' | 'push' | 'purify' = 'balanced';
   let tab: 'cultivate' | 'grotto' = 'cultivate';
@@ -117,6 +117,7 @@ export function renderCultivationPanel(engine: GameEngine, onClose: () => void):
         h('div', { className: 'stat-row' }, ['Est. Success', `${Math.round(bt.successChance * 100)}%`]),
         bt.isMajor ? h('div', { className: 'stat-row' }, ['Spirit Stone Cost', `${bt.stoneCost}`]) : h('span'),
         bt.isMajor ? h('div', { className: 'stat-row' }, ['Dao Required', `${bt.daoRequired}`]) : h('span'),
+        bt.isMajor && bt.catalystName ? h('div', { className: 'stat-row' }, ['Catalyst', bt.catalystName]) : h('span'),
         bt.requiresTribulation
           ? h('div', { className: 'muted', style: 'color:#eb896e;margin-top:6px;' }, [
               '⚠ Heavenly Tribulation will descend! Equip ward artifacts & pills first.',
@@ -235,7 +236,7 @@ export function renderCharacterPanel(engine: GameEngine): HTMLElement {
         h('div', { className: 'stat-row' }, ['Constitution', cons?.name ?? p.constitutionId]),
         h('div', { className: 'stat-row' }, ['Age / Lifespan', `${formatAge(p.ageDays)} / ${p.maxLifespanYears}y (${getRemainingLifespanYears(p.ageDays, p.maxLifespanYears).toFixed(1)}y left)`]),
         h('div', { className: 'stat-row' }, ['Karma / Fame', `${p.karma} / ${p.fame}`]),
-        h('div', { className: 'stat-row' }, ['Kills', `${p.kills}`]),
+        h('div', { className: 'stat-row' }, ['Kills / Bounty', `${p.kills} / Tier ${p.bountyLevel}`]),
       ]),
       h('div', { className: 'card' }, [
         h('div', { className: 'card-title' }, ['Combat & Core Attributes']),

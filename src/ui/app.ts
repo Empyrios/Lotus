@@ -3,6 +3,8 @@ import { formatWorldDate } from '../core/time';
 import { formatRealmLabel } from '../data/realms';
 import { REGION_MAP } from '../data/regions';
 import type { WorldScene } from '../phaser/WorldScene';
+import { getEstimatedNpcRealm } from '../systems/npcSim';
+import { getOrGenerateTile } from '../systems/worldChunks';
 import { renderAuctionModal, renderCombatModal, renderEncounterModal } from './actionModals';
 import { renderActivitiesPanel, renderDelveModal } from './activitiesPanel';
 import { renderCharacterPanel, renderCultivationPanel, renderInventoryPanel } from './characterPanels';
@@ -39,6 +41,9 @@ export class LotusUI {
   private sceneRef: () => WorldScene | null;
   private mode: ScreenMode = 'menu';
   private activeModal: ModalId = null;
+  private selectedNpcId: string | null = null;
+  private selectedPoiId: string | null = null;
+  private hoverEl: HTMLElement;
   private toastContainer: HTMLElement;
 
   constructor(root: HTMLElement, engine: GameEngine, sceneRef: () => WorldScene | null) {
@@ -47,14 +52,21 @@ export class LotusUI {
     this.sceneRef = sceneRef;
     this.toastContainer = h('div', { className: 'toast-container' });
     document.body.appendChild(this.toastContainer);
+    this.hoverEl = h('div', { className: 'hover-pill' });
+    this.hoverEl.style.display = 'none';
+    document.body.appendChild(this.hoverEl);
 
     engine.events.on('state:changed', () => this.render());
     engine.events.on('encounter:opened', () => {
       this.activeModal = null;
+      this.selectedNpcId = null;
+      this.selectedPoiId = null;
       this.render();
     });
     engine.events.on('combat:opened', () => {
       this.activeModal = null;
+      this.selectedNpcId = null;
+      this.selectedPoiId = null;
       this.render();
     });
     engine.events.on('auction:opened', () => {
@@ -63,7 +75,41 @@ export class LotusUI {
     });
     engine.events.on('toast', ({ text, tone }) => this.pushToast(text, tone));
 
+    this.bindWorldCallbacks();
     this.render();
+  }
+
+  private bindWorldCallbacks(): void {
+    const attach = () => {
+      const sc = this.sceneRef();
+      if (!sc) {
+        setTimeout(attach, 100);
+        return;
+      }
+      sc.setCallbacks({
+        onSelectNpc: (npcId) => {
+          this.selectedPoiId = null;
+          this.selectedNpcId = npcId;
+          this.activeModal = null;
+          this.render();
+        },
+        onSelectPoi: (poiId) => {
+          this.selectedNpcId = null;
+          this.selectedPoiId = poiId;
+          this.activeModal = null;
+          this.render();
+        },
+        onHoverInfo: (text) => {
+          if (!text || this.mode !== 'playing' || this.activeModal) {
+            this.hoverEl.style.display = 'none';
+            return;
+          }
+          this.hoverEl.textContent = text;
+          this.hoverEl.style.display = 'block';
+        },
+      });
+    };
+    attach();
   }
 
   private pushToast(text: string, tone: 'info' | 'good' | 'warn' | 'danger'): void {
@@ -237,8 +283,135 @@ export class LotusUI {
       return;
     }
 
+    // Interactive In-World Context Strip right above dock
+    const currTile = getOrGenerateTile(s, p.x, p.y);
+    const currPoi = currTile.poiId ? s.pois.find((x) => x.id === currTile.poiId) : undefined;
+    const nearbyNpc = s.npcs.find((n) => n.alive && Math.hypot(n.x - p.x, n.y - p.y) <= 4);
+
+    if (!this.activeModal && !s.activeCombat && !s.activeEncounter && !s.activeDelve && !s.activeAuction && !this.selectedNpcId && !this.selectedPoiId) {
+      const ctxRow = h('div', { className: 'context-bar' }, [
+        h('span', { className: 'ctx-loc' }, [
+          `${currPoi ? currPoi.name : currTile.terrain.replace('_', ' ')} · Qi ×${currTile.qiDensity} · (${p.x},${p.y})`,
+        ]),
+      ]);
+      const mkCtx = (label: string, fn: () => void, cls = 'btn btn-sm btn-jade') => {
+        const b = h('button', { className: cls }, [label]);
+        b.addEventListener('click', fn);
+        return b;
+      };
+      if (currPoi?.hasMarket) ctxRow.appendChild(mkCtx('Market', () => this.openModal('market')));
+      if (currPoi?.hasAuction) ctxRow.appendChild(mkCtx('Auction', () => this.engine.openAuction(), 'btn btn-sm btn-gold'));
+      if (currPoi?.kind === 'ruins' || currPoi?.kind === 'secret_realm' || currPoi?.kind === 'temple') {
+        ctxRow.appendChild(mkCtx('Delve Ruin', () => this.engine.activityStartDelve(), 'btn btn-sm btn-gold'));
+      }
+      if (currPoi?.kind === 'village' || currPoi?.kind === 'city') {
+        ctxRow.appendChild(mkCtx('Inn Rest', () => this.engine.activityInnRest(), 'btn btn-sm'));
+      }
+      if (currPoi?.kind === 'sect_hq' && currPoi.factionId) {
+        ctxRow.appendChild(mkCtx('Sect Hall', () => this.openModal('sect'), 'btn btn-sm'));
+      }
+      ctxRow.appendChild(mkCtx('Harvest', () => this.engine.activityGather(), 'btn btn-sm'));
+      if (nearbyNpc) {
+        ctxRow.appendChild(
+          mkCtx(`NPC: ${nearbyNpc.name.split(' ')[0]}`, () => {
+            this.selectedNpcId = nearbyNpc.id;
+            this.render();
+          }, 'btn btn-sm btn-gold'),
+        );
+      }
+      this.root.appendChild(ctxRow);
+    }
+
+    // In-World NPC Direct Interaction Popup
+    if (this.selectedNpcId && !s.activeCombat && !s.activeEncounter) {
+      const npc = s.npcs.find((n) => n.id === this.selectedNpcId && n.alive);
+      if (npc) {
+        const closeNpc = () => { this.selectedNpcId = null; this.render(); };
+        const pBox = h('div');
+        pBox.innerHTML = renderPortraitSvg(npc.portrait, { gender: npc.gender, path: npc.path, realm: npc.realm, size: 68 });
+        const rel = npc.relationships['player'];
+        const hasBm = p.blackmailNpcIds.includes(npc.id);
+        const isPois = p.poisonedNpcIds.includes(npc.id);
+        const acts = h('div', { className: 'row-flex spacer-top' });
+        const addA = (lbl: string, fn: () => void, cls = 'btn btn-sm') => {
+          const b = h('button', { className: cls }, [lbl]);
+          b.addEventListener('click', fn);
+          acts.appendChild(b);
+        };
+        addA('Talk', () => this.engine.interactNpc(npc.id, 'talk'));
+        addA('Gift 30', () => this.engine.interactNpc(npc.id, 'gift'));
+        addA('Investigate', () => this.engine.schemeInvestigate(npc.id), 'btn btn-jade btn-sm');
+        addA(isPois ? 'Poisoned ✓' : 'Poison Tea', () => this.engine.schemePoison(npc.id), 'btn btn-gold btn-sm');
+        if (hasBm) addA('Blackmail!', () => this.engine.schemeBlackmail(npc.id), 'btn btn-danger btn-sm');
+        addA('Frame (30)', () => { this.engine.schemeFrame(npc.id); closeNpc(); }, 'btn btn-gold btn-sm');
+        addA('Spar', () => { closeNpc(); this.engine.interactNpc(npc.id, 'spar'); }, 'btn btn-jade btn-sm');
+        addA('Ambush!', () => { closeNpc(); this.engine.interactNpc(npc.id, 'ambush'); }, 'btn btn-danger btn-sm');
+
+        const bd = h('div', { className: 'modal-backdrop' });
+        bd.addEventListener('click', (ev) => { if (ev.target === bd) closeNpc(); });
+        const panel = h('div', { className: 'modal-panel', style: 'max-width:480px;' }, [
+          h('div', { className: 'modal-header' }, [
+            h('h3', { className: 'modal-title' }, [`${npc.name} · ${npc.title}`]),
+            (() => { const x = h('button', { className: 'btn btn-sm' }, ['Close']); x.addEventListener('click', closeNpc); return x; })(),
+          ]),
+          h('div', { className: 'modal-body' }, [
+            h('div', { className: 'npc-header' }, [
+              pBox,
+              h('div', {}, [
+                h('div', { className: 'muted' }, [getEstimatedNpcRealm(npc, p.attributes.wisdom)]),
+                h('div', { className: 'muted' }, [`Path: ${npc.path.toUpperCase()} · ${npc.alignment.toUpperCase()}`]),
+                h('div', { className: 'muted' }, [`Affinity: ${rel?.affinity ?? 0} · Grudge: ${rel?.grudge ?? 0} · ${npc.spiritStones} stones`]),
+              ]),
+            ]),
+            acts,
+          ]),
+        ]);
+        bd.appendChild(panel);
+        this.root.appendChild(bd);
+      } else {
+        this.selectedNpcId = null;
+      }
+    }
+
+    // In-World POI Direct Interaction Popup
+    if (this.selectedPoiId && !s.activeCombat && !s.activeEncounter) {
+      const poi = s.pois.find((x) => x.id === this.selectedPoiId);
+      if (poi) {
+        const closePoi = () => { this.selectedPoiId = null; this.render(); };
+        const btns = h('div', { className: 'row-flex spacer-top' });
+        const mkP = (lbl: string, fn: () => void, cls = 'btn btn-jade btn-sm') => {
+          const b = h('button', { className: cls }, [lbl]);
+          b.addEventListener('click', () => { closePoi(); fn(); });
+          btns.appendChild(b);
+        };
+        if (poi.hasMarket) mkP('Open Market', () => this.openModal('market'));
+        if (poi.hasAuction) mkP('Grand Auction', () => this.engine.openAuction(), 'btn btn-gold btn-sm');
+        if (poi.kind === 'sect_hq') mkP('Enter Sect Hall', () => this.openModal('sect'));
+        if (poi.kind === 'village' || poi.kind === 'city') mkP('Rest at Inn', () => this.engine.activityInnRest(), 'btn btn-sm');
+        mkP('Delve / Enter Vault', () => this.engine.activityStartDelve(), 'btn btn-gold btn-sm');
+        mkP('Harvest Nearby', () => this.engine.activityGather(), 'btn btn-sm');
+
+        const bd = h('div', { className: 'modal-backdrop' });
+        bd.addEventListener('click', (ev) => { if (ev.target === bd) closePoi(); });
+        bd.appendChild(h('div', { className: 'modal-panel', style: 'max-width:440px;' }, [
+          h('div', { className: 'modal-header' }, [
+            h('h3', { className: 'modal-title' }, [poi.name]),
+            (() => { const x = h('button', { className: 'btn btn-sm' }, ['Close']); x.addEventListener('click', closePoi); return x; })(),
+          ]),
+          h('div', { className: 'modal-body' }, [
+            h('div', { className: 'muted' }, [`${REGION_MAP[poi.region].name} · Danger ${poi.dangerLevel} · Qi +${poi.qiBonus}`]),
+            h('p', { style: 'margin:8px 0;' }, [poi.description]),
+            btns,
+          ]),
+        ]));
+        this.root.appendChild(bd);
+      } else {
+        this.selectedPoiId = null;
+      }
+    }
+
     // Interactive Tutorial Banner (non-blocking above dock)
-    if (!this.activeModal) {
+    if (!this.activeModal && !this.selectedNpcId && !this.selectedPoiId) {
       const tut = renderTutorialBanner(this.engine);
       if (tut) this.root.appendChild(tut);
     }
@@ -249,8 +422,8 @@ export class LotusUI {
         activities: 'Activities, Expeditions & Schemes',
         character: 'Character Chronicle',
         inventory: 'Satchel & Technique Library',
-        map: 'Nine-Petal Continent Map (144×144)',
-        npcs: 'Persistent Cultivators (72)',
+        map: 'Nine-Petal Infinite Continent',
+        npcs: 'Persistent Cultivators',
         sect: 'Sects & Regional Politics',
         market: 'Market, Alchemy & Refinement',
         journal: 'Rumours & World History',

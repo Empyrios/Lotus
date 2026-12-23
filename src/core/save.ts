@@ -1,6 +1,6 @@
 import type { GameState, SaveFile, SaveMeta } from './types';
 
-export const SAVE_VERSION = 2;
+export const SAVE_VERSION = 3;
 export const AUTOSAVE_SLOT = 'autosave';
 export const MANUAL_SLOTS = ['slot1', 'slot2', 'slot3'] as const;
 
@@ -9,10 +9,6 @@ const META_KEY = 'lotus_save_meta_v1';
 
 type MigrationFn = (state: Record<string, unknown>) => Record<string, unknown>;
 
-/**
- * Migration registry: maps source version N -> function producing version N+1.
- * Keeps older saves loadable as schemas evolve.
- */
 const MIGRATIONS: Record<number, MigrationFn> = {
   1: (s) => {
     const defaultPortrait = {
@@ -53,6 +49,20 @@ const MIGRATIONS: Record<number, MigrationFn> = {
       })),
     };
   },
+  2: (s) => {
+    const player = (s['player'] as Record<string, unknown>) ?? {};
+    return {
+      ...s,
+      version: 3,
+      chunks: s['chunks'] ?? {},
+      player: {
+        ...player,
+        bountyLevel: typeof player['bountyLevel'] === 'number' ? player['bountyLevel'] : 0,
+        poisonedNpcIds: Array.isArray(player['poisonedNpcIds']) ? player['poisonedNpcIds'] : [],
+        blackmailNpcIds: Array.isArray(player['blackmailNpcIds']) ? player['blackmailNpcIds'] : [],
+      },
+    };
+  },
 };
 
 export function migrateState(raw: unknown, fromVersion: number): GameState {
@@ -77,9 +87,8 @@ export function validateGameState(value: unknown): value is GameState {
     typeof s.version === 'number' &&
     typeof s.seed === 'number' &&
     typeof s.day === 'number' &&
-    typeof s.mapWidth === 'number' &&
-    typeof s.mapHeight === 'number' &&
-    Array.isArray(s.tiles) &&
+    !!s.chunks &&
+    typeof s.chunks === 'object' &&
     Array.isArray(s.pois) &&
     Array.isArray(s.npcs) &&
     !!s.player &&
@@ -101,12 +110,7 @@ export function buildSaveFile(state: GameState, slot: string): SaveFile {
     savedAt,
     version: SAVE_VERSION,
   };
-  return {
-    version: SAVE_VERSION,
-    savedAt,
-    meta,
-    state,
-  };
+  return { version: SAVE_VERSION, savedAt, meta, state };
 }
 
 function getStorage(): Storage | null {
@@ -157,17 +161,12 @@ export function loadFromSlot(
   if (!raw) return null;
   try {
     const parsed = JSON.parse(raw) as Partial<SaveFile>;
-    if (typeof parsed.version !== 'number' || !parsed.state) {
-      return null;
-    }
+    if (typeof parsed.version !== 'number' || !parsed.state) return null;
     const migrated =
       parsed.version < SAVE_VERSION
         ? migrateState(parsed.state, parsed.version)
         : (parsed.state as GameState);
-    if (!validateGameState(migrated)) {
-      return null;
-    }
-    return migrated;
+    return validateGameState(migrated) ? migrated : null;
   } catch {
     return null;
   }

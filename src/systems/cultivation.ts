@@ -4,7 +4,7 @@ import { getItemDef } from '../data/items';
 import { getNextRealm, getRealmDef, SUBSTAGE_NAMES } from '../data/realms';
 import { getTechniqueDef } from '../data/techniques';
 import { CONSTITUTION_MAP, SPIRIT_ROOT_MAP, TITLE_MAP } from '../data/traits';
-import { getTile } from './worldGen';
+import { getOrGenerateTile } from './worldChunks';
 
 export interface PlayerDerivedStats {
   maxHp: number;
@@ -195,7 +195,7 @@ export function performMeditation(
   mode: 'balanced' | 'push' | 'purify' = 'balanced',
 ): MeditationResult {
   const p = state.player;
-  const tile = getTile(state.tiles, p.x, p.y, state.mapWidth, state.mapHeight);
+  const tile = getOrGenerateTile(state, p.x, p.y);
   const localQi = tile?.qiDensity ?? 1.0;
   const weather = state.weather[p.region];
   const weatherMult = weather === 'qi_bloom' ? 1.35 : weather === 'crimson_moon' ? 1.2 : 1.0;
@@ -219,9 +219,9 @@ export function performMeditation(
     stabilityDelta = Math.max(1, Math.round(days * 0.06));
   }
 
-  // Raw Qi per day scaled by realm and difficulty so veins, pills, and inheritances truly matter.
-  const diffMult = p.difficulty === 'unforgiving' ? 0.56 : 0.92;
-  const basePerDay = (0.62 + p.attributes.spirit * 0.075 + Math.pow(realm.index + 1, 1.25) * 0.85) * localQi * weatherMult * diffMult;
+  // Raw Qi per day scaled by realm and difficulty — Unforgiving demands veins, pills, and schemes.
+  const diffMult = p.difficulty === 'unforgiving' ? 0.34 : 0.85;
+  const basePerDay = (0.58 + p.attributes.spirit * 0.07 + Math.pow(realm.index + 1, 1.25) * 0.82) * localQi * weatherMult * diffMult;
   const rawQi = basePerDay * days * stats.cultivationMult * modeSpeed;
   const pct = Math.max(1, (rawQi / required) * 100);
 
@@ -278,6 +278,8 @@ export interface BreakthroughCheck {
   nextLabel: string;
   stoneCost: number;
   daoRequired: number;
+  catalystItemId?: string;
+  catalystName?: string;
   successChance: number;
   requiresTribulation: boolean;
   reasons: string[];
@@ -337,12 +339,17 @@ export function evaluateBreakthrough(player: PlayerState): BreakthroughCheck {
   if (player.spiritStones < nextRealm.stoneCostToBreak) {
     reasons.push(`Requires ${nextRealm.stoneCostToBreak} spirit stones (have ${player.spiritStones}).`);
   }
+  const catId = nextRealm.catalystItemId;
+  const catName = catId ? getItemDef(catId)?.name ?? catId : undefined;
+  if (catId && player.difficulty === 'unforgiving' && !player.inventory.some((i) => i.itemId === catId && i.qty > 0)) {
+    reasons.push(`Requires Breakthrough Catalyst: ${catName}.`);
+  }
 
-  const baseMajor = player.difficulty === 'unforgiving' ? 0.48 : 0.62;
+  const baseMajor = player.difficulty === 'unforgiving' ? 0.42 : 0.6;
   const chance = Math.min(
-    0.94,
+    0.92,
     Math.max(
-      0.16,
+      0.14,
       baseMajor -
         realm.index * 0.036 +
         (player.foundation - 75) * 0.0055 +
@@ -358,6 +365,8 @@ export function evaluateBreakthrough(player: PlayerState): BreakthroughCheck {
     nextLabel: `${nextRealm.name} (Early)`,
     stoneCost: nextRealm.stoneCostToBreak,
     daoRequired: nextRealm.daoRequired,
+    catalystItemId: catId,
+    catalystName: catName,
     successChance: chance,
     requiresTribulation: nextRealm.tribulationOnBreak,
     reasons,

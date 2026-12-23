@@ -19,7 +19,7 @@ export function renderMainMenu(
 
   const card = h('div', { className: 'menu-card' }, [
     h('div', { className: 'menu-emblem' }, ['LOTUS']),
-    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Continent · v0.2']),
+    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Infinite Continent · v0.3']),
     h('p', { className: 'menu-tagline' }, [
       'Begin as dust across a vast 144×144 world of 9 regions, 72 rival cultivators, ancient ruins, and unforgiving Heavenly Tribulations.',
     ]),

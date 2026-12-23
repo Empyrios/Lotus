@@ -186,6 +186,7 @@ export interface RealmDef {
   tribulationWaves: number;
   daoRequired: number;
   stoneCostToBreak: number;
+  catalystItemId?: string;
   canFly: boolean;
   description: string;
 }
@@ -691,6 +692,12 @@ export interface CombatLogEntry {
   tone: 'info' | 'player' | 'enemy' | 'crit' | 'status' | 'warn';
 }
 
+export interface WorldChunk {
+  cx: number;
+  cy: number;
+  tiles: WorldTile[];
+}
+
 export interface CombatState {
   id: string;
   turn: number;
@@ -703,6 +710,7 @@ export interface CombatState {
   tribulationTotalWaves?: number;
   rewardsSummary?: string[];
   environmentPathBonus?: PathId;
+  surrenderAvailable?: boolean;
 }
 
 export interface InnerGrottoState {
@@ -853,6 +861,9 @@ export interface PlayerState {
   flags: Record<string, boolean>;
   completedEncounters: string[];
   kills: number;
+  bountyLevel: number; // 0..10 righteous/demonic kill orders
+  poisonedNpcIds: string[];
+  blackmailNpcIds: string[];
   chronicle: string[];
   activeMission: SectMission | null;
   grotto: InnerGrottoState;
@@ -872,7 +883,8 @@ export interface GameState {
   weather: Record<RegionId, WeatherType>;
   mapWidth: number;
   mapHeight: number;
-  tiles: WorldTile[];
+  tiles: WorldTile[]; // Legacy compat array (kept empty in v3 chunked worlds)
+  chunks: Record<string, WorldChunk>;
   pois: PoiNode[];
   player: PlayerState;
   npcs: NpcEntity[];
