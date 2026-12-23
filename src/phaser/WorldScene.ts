@@ -1,9 +1,18 @@
 import Phaser from 'phaser';
 import type { GameEngine } from '../core/gameState';
-import type { GameState } from '../core/types';
+import type { GameState, WeatherType } from '../core/types';
 import { getTile } from '../systems/worldGen';
 import { gridToIso, isoToGrid, TILE_H } from './isoMath';
 import { generateIsoTextures } from './textureGen';
+
+interface WeatherParticle {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  size: number;
+  alpha: number;
+}
 
 export class WorldScene extends Phaser.Scene {
   private engine: GameEngine;
@@ -12,10 +21,13 @@ export class WorldScene extends Phaser.Scene {
   private npcMarkers: Phaser.GameObjects.Arc[] = [];
   private playerSprite: Phaser.GameObjects.Image | null = null;
   private hoverDiamond: Phaser.GameObjects.Graphics | null = null;
+  private weatherGfx: Phaser.GameObjects.Graphics | null = null;
+  private weatherParticles: WeatherParticle[] = [];
   private isDragging = false;
   private dragStartX = 0;
   private dragStartY = 0;
   private dragMoved = false;
+  private pinchDist: number | null = null;
   private cursors?: Phaser.Types.Input.Keyboard.CursorKeys;
   private wasd?: {
     W: Phaser.Input.Keyboard.Key;
@@ -24,6 +36,7 @@ export class WorldScene extends Phaser.Scene {
     D: Phaser.Input.Keyboard.Key;
   };
   private keyCooldown = 0;
+  private animTime = 0;
   private unsubscribeState?: () => void;
   private lastCamCenter = { x: NaN, y: NaN, zoom: NaN };
 
@@ -34,11 +47,27 @@ export class WorldScene extends Phaser.Scene {
 
   create(): void {
     generateIsoTextures(this);
-    this.cameras.main.setBackgroundColor('#121716');
+    this.cameras.main.setBackgroundColor('#0f1413');
     this.cameras.main.setZoom(1.0);
+    this.input.addPointer(1); // Enable 2-finger pinch zoom on mobile
 
     this.hoverDiamond = this.add.graphics();
     this.hoverDiamond.setDepth(100000);
+
+    this.weatherGfx = this.add.graphics();
+    this.weatherGfx.setScrollFactor(0);
+    this.weatherGfx.setDepth(200000);
+
+    for (let i = 0; i < 42; i++) {
+      this.weatherParticles.push({
+        x: Math.random() * 1400,
+        y: Math.random() * 900,
+        vx: -25 + Math.random() * 50,
+        vy: 30 + Math.random() * 80,
+        size: 1.5 + Math.random() * 2,
+        alpha: 0.25 + Math.random() * 0.45,
+      });
+    }
 
     this.playerSprite = this.add.image(0, 0, 'player_avatar');
     this.playerSprite.setOrigin(0.5, 0.8);
@@ -53,8 +82,17 @@ export class WorldScene extends Phaser.Scene {
       };
     }
 
-    // Touch & mouse pan + tap-to-move
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        this.pinchDist = Phaser.Math.Distance.Between(
+          this.input.pointer1.x,
+          this.input.pointer1.y,
+          this.input.pointer2.x,
+          this.input.pointer2.y,
+        );
+        this.dragMoved = true;
+        return;
+      }
       this.isDragging = true;
       this.dragStartX = pointer.x;
       this.dragStartY = pointer.y;
@@ -62,6 +100,20 @@ export class WorldScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (this.input.pointer1.isDown && this.input.pointer2.isDown) {
+        const d = Phaser.Math.Distance.Between(
+          this.input.pointer1.x,
+          this.input.pointer1.y,
+          this.input.pointer2.x,
+          this.input.pointer2.y,
+        );
+        if (this.pinchDist && this.pinchDist > 10) {
+          const ratio = d / this.pinchDist;
+          this.cameras.main.setZoom(Phaser.Math.Clamp(this.cameras.main.zoom * ratio, 0.5, 1.9));
+        }
+        this.pinchDist = d;
+        return;
+      }
       if (this.isDragging && pointer.isDown) {
         const dx = pointer.x - this.dragStartX;
         const dy = pointer.y - this.dragStartY;
@@ -75,11 +127,12 @@ export class WorldScene extends Phaser.Scene {
     });
 
     this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => {
+      this.pinchDist = null;
       const wasDrag = this.dragMoved;
       this.isDragging = false;
       if (wasDrag) return;
       const state = this.engine.state;
-      if (!state || state.activeCombat || state.activeEncounter) return;
+      if (!state || state.activeCombat || state.activeEncounter || state.activeDelve) return;
       const wp = pointer.positionToCamera(this.cameras.main) as Phaser.Math.Vector2;
       const { gx, gy } = isoToGrid(wp.x, wp.y);
       if (gx >= 0 && gy >= 0 && gx < state.mapWidth && gy < state.mapHeight) {
@@ -94,7 +147,7 @@ export class WorldScene extends Phaser.Scene {
       'wheel',
       (_p: Phaser.Input.Pointer, _o: unknown[], _dx: number, dy: number) => {
         const cam = this.cameras.main;
-        cam.setZoom(Phaser.Math.Clamp(cam.zoom - dy * 0.001, 0.55, 1.85));
+        cam.setZoom(Phaser.Math.Clamp(cam.zoom - dy * 0.001, 0.5, 1.9));
         this.refreshVisibleWorld(true);
       },
     );
@@ -144,22 +197,81 @@ export class WorldScene extends Phaser.Scene {
     this.hoverDiamond.clear();
     if (gx < 0 || gy < 0 || gx >= s.mapWidth || gy >= s.mapHeight) return;
     const iso = gridToIso(gx, gy);
-    this.hoverDiamond.lineStyle(2, 0xc7a45a, 0.85);
+    this.hoverDiamond.lineStyle(2, 0xe3c478, 0.9);
+    this.hoverDiamond.fillStyle(0xc9a45c, 0.14);
     this.hoverDiamond.beginPath();
     this.hoverDiamond.moveTo(iso.x, iso.y - TILE_H / 2);
     this.hoverDiamond.lineTo(iso.x + 32, iso.y);
     this.hoverDiamond.lineTo(iso.x, iso.y + TILE_H / 2);
     this.hoverDiamond.lineTo(iso.x - 32, iso.y);
     this.hoverDiamond.closePath();
+    this.hoverDiamond.fillPath();
     this.hoverDiamond.strokePath();
+  }
+
+  private updateWeatherParticles(dtSec: number, weather: WeatherType): void {
+    if (!this.weatherGfx) return;
+    this.weatherGfx.clear();
+    if (weather === 'clear' || weather === 'mist') return;
+
+    const w = this.scale.width || 800;
+    const h = this.scale.height || 600;
+    const color =
+      weather === 'qi_bloom'
+        ? 0x6cf2c6
+        : weather === 'ash'
+          ? 0xd97343
+          : weather === 'blizzard'
+            ? 0xe1f1f7
+            : weather === 'crimson_moon'
+              ? 0xd9584e
+              : 0x8ac4db;
+
+    for (const p of this.weatherParticles) {
+      if (weather === 'rain' || weather === 'storm') {
+        p.x -= 40 * dtSec;
+        p.y += 280 * dtSec;
+      } else if (weather === 'qi_bloom') {
+        p.x += Math.sin(this.animTime * 1.5 + p.size) * 18 * dtSec;
+        p.y -= 28 * dtSec;
+      } else if (weather === 'ash') {
+        p.x += 22 * dtSec;
+        p.y -= 18 * dtSec;
+      } else {
+        p.x += 28 * dtSec;
+        p.y += 58 * dtSec;
+      }
+
+      if (p.y > h) p.y = 0;
+      if (p.y < 0) p.y = h;
+      if (p.x > w) p.x = 0;
+      if (p.x < 0) p.x = w;
+
+      this.weatherGfx.fillStyle(color, p.alpha);
+      if (weather === 'rain' || weather === 'storm') {
+        this.weatherGfx.fillRect(p.x, p.y, 1.3, 10);
+      } else {
+        this.weatherGfx.fillCircle(p.x, p.y, p.size);
+      }
+    }
   }
 
   override update(_time: number, delta: number): void {
     const s = this.engine.state;
     if (!s) return;
+    const dtSec = Math.min(0.05, delta / 1000);
+    this.animTime += dtSec;
+
+    // Gentle floating breath on player sprite
+    if (this.playerSprite) {
+      const pIso = gridToIso(s.player.x, s.player.y);
+      this.playerSprite.setY(pIso.y + 4 + Math.sin(this.animTime * 2.8) * 1.8);
+    }
+
+    this.updateWeatherParticles(dtSec, s.weather[s.player.region]);
 
     this.keyCooldown = Math.max(0, this.keyCooldown - delta);
-    if (this.keyCooldown <= 0 && !s.activeCombat && !s.activeEncounter) {
+    if (this.keyCooldown <= 0 && !s.activeCombat && !s.activeEncounter && !s.activeDelve) {
       let dx = 0;
       let dy = 0;
       if (this.cursors?.up.isDown || this.wasd?.W.isDown) { dx -= 1; dy -= 1; }
@@ -173,7 +285,7 @@ export class WorldScene extends Phaser.Scene {
           Phaser.Math.Clamp(s.player.y + dy, 0, s.mapHeight - 1),
         );
         if (res.moved) this.centerOnPlayer(true);
-        this.keyCooldown = 190;
+        this.keyCooldown = 175;
       }
     }
 
@@ -194,7 +306,6 @@ export class WorldScene extends Phaser.Scene {
     this.playerSprite.setPosition(pIso.x, pIso.y + 4);
     this.playerSprite.setDepth(pIso.y + 1000);
 
-    // Clear old NPC dots
     for (const m of this.npcMarkers) m.destroy();
     this.npcMarkers = [];
 
@@ -204,8 +315,8 @@ export class WorldScene extends Phaser.Scene {
       if (!tile || !tile.visible) continue;
       const iso = gridToIso(npc.x, npc.y);
       const color = npc.alignment === 'demonic' ? 0xc94c3c : npc.alignment === 'righteous' ? 0x56c79a : 0xd9b35b;
-      const dot = this.add.circle(iso.x + 12, iso.y - 6, 4.5, color, 0.95);
-      dot.setStrokeStyle(1.2, 0x121716);
+      const dot = this.add.circle(iso.x + 12, iso.y - 6, 4.8, color, 0.95);
+      dot.setStrokeStyle(1.3, 0x121716);
       dot.setDepth(iso.y + 980);
       this.npcMarkers.push(dot);
     }
@@ -227,7 +338,6 @@ export class WorldScene extends Phaser.Scene {
     const neededTiles = new Set<string>();
     const neededPois = new Set<string>();
 
-    // Determine visible bounding box around camera center in grid space
     const center = isoToGrid(view.centerX, view.centerY);
     const radius = Math.min(34, Math.max(16, Math.ceil((Math.max(view.width, view.height) / cam.zoom) / 36)));
 
@@ -240,31 +350,30 @@ export class WorldScene extends Phaser.Scene {
 
         const key = `${gx},${gy}`;
         neededTiles.add(key);
+        const variant = (gx * 7 + gy * 13 + s.seed) & 3;
+        const texKey = `tile_${tile.terrain}_${variant % 3}`;
 
         let img = this.tilePool.get(key);
-        const texKey = `tile_${tile.terrain}`;
         if (!img) {
           img = this.add.image(iso.x, iso.y, texKey);
-          img.setOrigin(0.5, 0.45);
+          img.setOrigin(0.5, 0.48);
           this.tilePool.set(key, img);
         } else if (force) {
           img.setTexture(texKey);
         }
         img.setDepth(iso.y);
 
-        // Fog of war tinting
         if (!tile.explored) {
-          img.setTint(0x161b1a);
-          img.setAlpha(0.55);
+          img.setTint(0x131817);
+          img.setAlpha(0.5);
         } else if (!tile.visible) {
-          img.setTint(0x7c7f7c);
-          img.setAlpha(0.88);
+          img.setTint(0x7c807c);
+          img.setAlpha(0.86);
         } else {
           img.clearTint();
           img.setAlpha(1);
         }
 
-        // POI rendering
         if (tile.poiId && tile.explored) {
           const poi = s.pois.find((p) => p.id === tile.poiId);
           if (poi) {
@@ -274,12 +383,12 @@ export class WorldScene extends Phaser.Scene {
               const sprite = this.add.image(iso.x, iso.y - 12, `poi_${poi.kind}`);
               sprite.setOrigin(0.5, 0.72);
               sprite.setDepth(iso.y + 50);
-              const label = this.add.text(iso.x, iso.y - 36, poi.name, {
+              const label = this.add.text(iso.x, iso.y - 44, poi.name, {
                 fontFamily: 'Georgia, serif',
                 fontSize: '11px',
-                color: '#e8dec8',
-                backgroundColor: 'rgba(18, 23, 22, 0.76)',
-                padding: { x: 4, y: 2 },
+                color: '#f0e4c8',
+                backgroundColor: 'rgba(14, 19, 18, 0.84)',
+                padding: { x: 5, y: 2 },
               });
               label.setOrigin(0.5, 1);
               label.setDepth(iso.y + 60);
@@ -294,7 +403,6 @@ export class WorldScene extends Phaser.Scene {
       }
     }
 
-    // Cull off-screen tile sprites
     for (const [k, img] of this.tilePool) {
       if (!neededTiles.has(k)) {
         img.destroy();

@@ -8,21 +8,36 @@ import {
 } from './save';
 import type {
   Attributes,
+  DifficultyMode,
   EquipSlot,
   GameEvents,
   GameState,
   PathId,
   PlayerState,
+  PortraitConfig,
   RegionId,
   WeatherType,
 } from './types';
 import { ENEMY_MAP, ENEMIES } from '../data/enemies';
 import { getItemDef } from '../data/items';
 import { ALL_PATH_IDS } from '../data/paths';
+import { defaultPortraitForBackground } from '../data/portraits';
 import { getNextRealm, getRealmDef } from '../data/realms';
 import { REGIONS } from '../data/regions';
 import { getTechniqueDef } from '../data/techniques';
 import { BACKGROUND_MAP, CONSTITUTION_MAP } from '../data/traits';
+import {
+  delvePushDeeper,
+  extractRuinDelve,
+  performArenaDuel,
+  performBodyTempering,
+  performDaoStudy,
+  performGatherActivity,
+  performHuntActivity,
+  performInnRest,
+  performSchemeActivity,
+  startRuinDelve,
+} from '../systems/activities';
 import {
   addItemToPlayer,
   buildEnemyCombatant,
@@ -49,7 +64,7 @@ import {
   sellInventoryItem,
   startRegionalAuction,
 } from '../systems/economy';
-import { applyEncounterChoice, openEncounter, selectRandomEncounter } from '../systems/encounters';
+import { applyEncounterChoice, openEncounter, selectRandomEncounter, synthesizeProceduralEncounter } from '../systems/encounters';
 import {
   acceptMission,
   buildInitialFactions,
@@ -70,6 +85,9 @@ import { generateWorld, getTile, revealFogAround } from '../systems/worldGen';
 export interface NewCharacterConfig {
   name: string;
   gender: 'male' | 'female';
+  portrait?: PortraitConfig;
+  difficulty?: DifficultyMode;
+  skipTutorial?: boolean;
   backgroundId: string;
   spiritRootId: string;
   constitutionId: string;
@@ -141,7 +159,7 @@ export class GameEngine {
     const cons = CONSTITUTION_MAP[cfg.constitutionId] ?? CONSTITUTION_MAP['ordinary_vessel']!;
     const world = generateWorld(seed);
     const factions = buildInitialFactions(world.pois);
-    const npcs = generateInitialNpcs(seed, world.pois, 48);
+    const npcs = generateInitialNpcs(seed, world.pois, 72);
 
     // Assign faction leaders & member rosters
     for (const npc of npcs) {
@@ -173,9 +191,18 @@ export class GameEngine {
     const pathMastery = Object.fromEntries(ALL_PATH_IDS.map((p) => [p, 0])) as Record<PathId, number>;
     pathMastery[cfg.primaryPath] = 10;
 
+    const difficulty: DifficultyMode = cfg.difficulty ?? 'unforgiving';
+    const portrait: PortraitConfig =
+      cfg.portrait ?? defaultPortraitForBackground(bg.id, cfg.gender, cfg.primaryPath);
+
     const player: PlayerState = {
       name: cfg.name.trim() || 'Lin Fan',
       gender: cfg.gender,
+      portrait,
+      difficulty,
+      tutorialStep: cfg.skipTutorial ? 7 : 0,
+      tutorialDone: !!cfg.skipTutorial,
+      dead: false,
       backgroundId: bg.id,
       spiritRootId: cfg.spiritRootId,
       constitutionId: cons.id,
@@ -198,7 +225,7 @@ export class GameEngine {
       soul: 90,
       maxSoul: 90,
       attributes: baseAttrs,
-      spiritStones: bg.startingStones,
+      spiritStones: difficulty === 'unforgiving' ? Math.max(15, Math.round(bg.startingStones * 0.72)) : bg.startingStones,
       immortalStones: 0,
       karma: bg.karmaBonus,
       fame: bg.fameBonus,
@@ -277,6 +304,7 @@ export class GameEngine {
       activeEncounter: null,
       activeCombat: null,
       activeAuction: null,
+      activeDelve: null,
       availableMissions: [],
       nextAuctionDay: 90,
       lastSimDay: 0,
@@ -347,6 +375,13 @@ export class GameEngine {
       s.player.activeMission.completed = true;
     }
 
+    // Check lifespan exhaustion (Dao Fall!)
+    if (s.player.ageDays / 360 >= s.player.maxLifespanYears && !s.player.dead) {
+      s.player.dead = true;
+      s.player.deathReason = 'Your lifespan ran dry before you could seize another breakthrough.';
+      this.toast(`DAO FALL: ${s.player.deathReason}`, 'danger');
+    }
+
     s.lastSimDay = s.day;
     syncPlayerDerivedStats(s.player, false);
   }
@@ -371,6 +406,8 @@ export class GameEngine {
 
     const dest = path[path.length - 1]!;
     const travelDays = Math.max(1, Math.ceil(path.length * (realm.canFly ? 0.5 : 1)));
+    const prevX = s.player.x;
+    const prevY = s.player.y;
     s.player.x = dest.x;
     s.player.y = dest.y;
     const tile = getTile(s.tiles, dest.x, dest.y, s.mapWidth, s.mapHeight);
@@ -378,17 +415,26 @@ export class GameEngine {
       s.player.region = tile.region;
     }
     const vision = realm.canFly ? 9 : 7;
-    revealFogAround(s.tiles, s.pois, dest.x, dest.y, vision, s.mapWidth, s.mapHeight);
+    revealFogAround(s.tiles, s.pois, dest.x, dest.y, vision, s.mapWidth, s.mapHeight, prevX, prevY);
     this.advanceTime(travelDays);
+
+    if (!s.player.tutorialDone && s.player.tutorialStep === 0) {
+      s.player.tutorialStep = 1;
+    }
 
     this.events.emit('player:moved', { x: dest.x, y: dest.y, path });
 
-    // Small chance of organic encounter on longer walks
-    if (path.length >= 4 && this.rng.chance(0.28)) {
-      const enc = selectRandomEncounter(s, this.rng);
-      if (enc) {
-        const active = openEncounter(s, enc, this.rng, tile?.poiId);
-        this.events.emit('encounter:opened', active);
+    // Higher organic encounter chance on Unforgiving mode
+    if (path.length >= 3 && this.rng.chance(s.player.difficulty === 'unforgiving' ? 0.36 : 0.28)) {
+      if (this.rng.chance(0.22)) {
+        const proc = synthesizeProceduralEncounter(s, this.rng);
+        if (proc) this.events.emit('encounter:opened', proc);
+      } else {
+        const enc = selectRandomEncounter(s, this.rng);
+        if (enc) {
+          const active = openEncounter(s, enc, this.rng, tile?.poiId);
+          this.events.emit('encounter:opened', active);
+        }
       }
     }
 
@@ -417,13 +463,16 @@ export class GameEngine {
 
   exploreHere(): void {
     const s = this.currentState;
-    if (s.activeCombat || s.activeEncounter) return;
+    if (s.activeCombat || s.activeEncounter || s.activeDelve) return;
+    if (!s.player.tutorialDone && s.player.tutorialStep === 1) {
+      s.player.tutorialStep = 2;
+    }
     const tile = getTile(s.tiles, s.player.x, s.player.y, s.mapWidth, s.mapHeight);
     const poi = tile?.poiId ? s.pois.find((p) => p.id === tile.poiId) : undefined;
     this.advanceTime(2);
 
-    // Harvest resources if standing on a resource node / rich tile
-    if (poi && poi.resourceItemIds.length > 0 && this.rng.chance(0.55)) {
+    // Harvest resources occasionally
+    if (poi && poi.resourceItemIds.length > 0 && this.rng.chance(0.32)) {
       const itemId = this.rng.pick(poi.resourceItemIds);
       const qty = this.rng.int(1, 2);
       addItemToPlayer(s, itemId, qty, true);
@@ -432,6 +481,16 @@ export class GameEngine {
       if (tile) tile.resourceRichness = Math.max(0, tile.resourceRichness - 15);
       this.emitState();
       return;
+    }
+
+    // 22% chance to synthesize a live NPC encounter
+    if (this.rng.chance(0.22)) {
+      const proc = synthesizeProceduralEncounter(s, this.rng);
+      if (proc) {
+        this.events.emit('encounter:opened', proc);
+        this.emitState();
+        return;
+      }
     }
 
     const enc = selectRandomEncounter(s, this.rng);
@@ -455,6 +514,9 @@ export class GameEngine {
   meditate(days: number, mode: 'balanced' | 'push' | 'purify' = 'balanced'): string {
     const s = this.currentState;
     const res = performMeditation(s, days, this.rng, mode);
+    if (!s.player.tutorialDone && s.player.tutorialStep === 2) {
+      s.player.tutorialStep = 3;
+    }
     this.advanceTime(days);
     this.toast(res.message, res.deviationTriggered ? 'danger' : 'good');
     this.autosave();
@@ -924,6 +986,123 @@ export class GameEngine {
     p.concealedRealm = !p.concealedRealm;
     this.toast(p.concealedRealm ? 'Spiritual aura concealed.' : 'Aura unveiled.', 'info');
     this.emitState();
+  };
+
+  // Activities API
+  activityHunt = (tier: 0 | 1 | 2 | 3) => {
+    const s = this.currentState;
+    const r = performHuntActivity(s, tier, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'warn' : 'info');
+    if (r.combatStarted && s.activeCombat) this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+    return r;
+  };
+  activityGather = () => {
+    const s = this.currentState;
+    const r = performGatherActivity(s, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.combatStarted ? 'danger' : r.ok ? 'good' : 'warn');
+    if (r.combatStarted && s.activeCombat) this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+    return r;
+  };
+  activityStartDelve = () => {
+    const s = this.currentState;
+    const r = startRuinDelve(s);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, 'info');
+    this.emitState();
+    return r;
+  };
+  activityDelvePush = () => {
+    const s = this.currentState;
+    const r = delvePushDeeper(s, this.rng);
+    this.advanceTime(3);
+    this.toast(r.message, r.combatStarted ? 'danger' : 'good');
+    if (r.combatStarted && s.activeCombat) this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+    return r;
+  };
+  activityDelveExtract = () => {
+    const s = this.currentState;
+    const msg = extractRuinDelve(s);
+    this.toast(msg, 'good');
+    this.autosave();
+    this.emitState();
+    return msg;
+  };
+  activityStudyPath = (pathId: PathId) => {
+    const s = this.currentState;
+    const r = performDaoStudy(s, pathId, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, 'good');
+    this.emitState();
+    return r;
+  };
+  activityArena = (wager: number) => {
+    const s = this.currentState;
+    const r = performArenaDuel(s, wager, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'warn' : 'info');
+    if (r.combatStarted && s.activeCombat) this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+    return r;
+  };
+  activityScheme = (scheme: 'ambush_prep' | 'false_rumour' | 'scout_rivals' | 'extort') => {
+    const s = this.currentState;
+    const r = performSchemeActivity(s, scheme, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.combatStarted ? 'danger' : r.ok ? 'good' : 'warn');
+    if (r.combatStarted && s.activeCombat) this.events.emit('combat:opened', s.activeCombat);
+    this.emitState();
+    return r;
+  };
+  activityInnRest = () => {
+    const s = this.currentState;
+    const r = performInnRest(s);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+  activityBodyTemper = () => {
+    const s = this.currentState;
+    const r = performBodyTempering(s, this.rng);
+    if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    this.toast(r.message, r.ok ? 'good' : 'warn');
+    this.emitState();
+    return r;
+  };
+
+  // Tutorial progression
+  advanceTutorial = () => {
+    const p = this.currentState.player;
+    if (p.tutorialDone) return;
+    p.tutorialStep += 1;
+    if (p.tutorialStep >= 7) {
+      p.tutorialDone = true;
+      p.spiritStones += 40;
+      addItemToPlayer(this.currentState, 'qi_pill_minor', 2, true);
+      addItemToPlayer(this.currentState, 'healing_salve', 2, true);
+      this.toast('Tutorial complete! Received starter gift: 40 stones, 2× Dew-Drop Qi Pill, 2× Healing Salve.', 'good');
+      this.autosave();
+    }
+    this.emitState();
+  };
+  skipTutorial = () => {
+    const p = this.currentState.player;
+    p.tutorialDone = true;
+    p.tutorialStep = 7;
+    this.emitState();
+  };
+  notifyTutorialAction = (expectedStep: number) => {
+    const p = this.currentState.player;
+    if (!p.tutorialDone && p.tutorialStep === expectedStep) {
+      p.tutorialStep += 1;
+      if (p.tutorialStep >= 7) p.tutorialDone = true;
+      this.emitState();
+    }
   };
   getStats = () => computePlayerStats(this.currentState.player);
 }

@@ -1,6 +1,7 @@
 import type { EncounterDef } from '../core/types';
+import { EXTRA_ENCOUNTERS } from './encounters_extra';
 
-export const ENCOUNTERS: readonly EncounterDef[] = [
+const BASE_ENCOUNTERS: readonly EncounterDef[] = [
   // ================= INHERITANCES & OPPORTUNITIES =================
   {
     id: 'enc_moss_cave_script',
@@ -1290,7 +1291,7 @@ export const ENCOUNTERS: readonly EncounterDef[] = [
 ];
 
 // Clean up any accidental undefined optional field in data object above
-for (const enc of ENCOUNTERS) {
+for (const enc of BASE_ENCOUNTERS) {
   for (const ch of enc.choices) {
     for (const out of ch.outcomes) {
       if ('factionRep2' in out) {
@@ -1299,6 +1300,8 @@ for (const enc of ENCOUNTERS) {
     }
   }
 }
+
+export const ENCOUNTERS: readonly EncounterDef[] = [...BASE_ENCOUNTERS, ...EXTRA_ENCOUNTERS];
 
 export const ENCOUNTER_MAP: Record<string, EncounterDef> = Object.fromEntries(
   ENCOUNTERS.map((e) => [e.id, e]),

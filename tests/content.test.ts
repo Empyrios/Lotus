@@ -13,7 +13,7 @@ describe('Content Library Integrity', () => {
     expect(report.counts.realms).toBe(10);
     expect(report.counts.items).toBeGreaterThanOrEqual(100);
     expect(report.counts.techniques).toBeGreaterThanOrEqual(50);
-    expect(report.counts.encounters).toBeGreaterThanOrEqual(20);
+    expect(report.counts.encounters).toBeGreaterThanOrEqual(55);
     expect(report.counts.enemies).toBeGreaterThanOrEqual(25);
     expect(report.counts.factions).toBeGreaterThanOrEqual(8);
     expect(report.counts.recipes).toBeGreaterThanOrEqual(28);

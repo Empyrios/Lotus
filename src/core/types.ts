@@ -89,7 +89,35 @@ export type RegionId =
   | 'shattered_sword'
   | 'sunken_jade'
   | 'azure_frost'
-  | 'obsidian_abyss';
+  | 'obsidian_abyss'
+  | 'golden_steppe'
+  | 'bamboo_sea'
+  | 'celestial_ruin';
+
+export type DifficultyMode = 'unforgiving' | 'standard';
+
+export interface PortraitConfig {
+  skinTone: string;
+  hairStyle: number; // 0..5
+  hairColor: string;
+  eyeColor: string;
+  robeStyle: number; // 0..4
+  robeColor: string;
+  accessory: number; // 0..5 (none, hairpin, headband, scar, jade_earring, mask)
+}
+
+export interface DelveState {
+  active: boolean;
+  poiId: string;
+  poiName: string;
+  depth: number;
+  maxDepth: number;
+  dangerLevel: number;
+  stonesFound: number;
+  lootBag: { itemId: string; qty: number; unidentified?: boolean }[];
+  log: string[];
+  awaitingCombat?: boolean;
+}
 
 export type PoiKind =
   | 'village'
@@ -617,6 +645,7 @@ export interface NpcEntity {
   techniques: string[];
   deeds: string[];
   isConcealed: boolean;
+  portrait: PortraitConfig;
 }
 
 export interface ActiveStatus {
@@ -775,6 +804,13 @@ export interface EquipmentState {
 export interface PlayerState {
   name: string;
   gender: 'male' | 'female';
+  portrait: PortraitConfig;
+  difficulty: DifficultyMode;
+  tutorialStep: number;
+  tutorialDone: boolean;
+  dead?: boolean;
+  deathReason?: string;
+  ambushBonusNextCombat?: boolean;
   backgroundId: string;
   spiritRootId: string;
   constitutionId: string;
@@ -846,6 +882,7 @@ export interface GameState {
   activeEncounter: ActiveEncounter | null;
   activeCombat: CombatState | null;
   activeAuction: AuctionState | null;
+  activeDelve: DelveState | null;
   availableMissions: SectMission[];
   nextAuctionDay: number;
   lastSimDay: number;

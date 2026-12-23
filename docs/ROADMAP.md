@@ -17,6 +17,16 @@
 - [x] Mobile-first responsive UI covering every implemented system
 - [x] Unit & simulation test suite (Vitest) + full documentation suite
 
+## Completed (v0.2.0 Major Expansion)
+
+- [x] Custom layered Xianxia SVG portrait engine & live Character Creation portrait studio
+- [x] Expansive `144×144` seeded Voronoi 9-region world with winding rivers, roads, 92 POIs, and 72 portrait-equipped NPCs
+- [x] Upgraded Phaser 3 graphics (3 variants per biome, 64×64 multi-tier pavilions, live weather particles, bobbing aura, 2-finger pinch zoom)
+- [x] Unforgiving difficulty mode (default) with Boss Phase 2 enrage, harsher economy, slower Qi, and Dao Fall / Game Over
+- [x] Rich Activities modal (Hunt Board, Gather/Mine, multi-depth Ruin Delve, Arena Pit, Dao Study, Body Tempering, Inn Rest, Schemes)
+- [x] 60+ handcrafted encounters (`encounters.ts` + `encounters_extra.ts`) + live procedural encounter synthesizer
+- [x] Interactive 7-step opening tutorial banner with starter reward & Save v1→v2 migration
+
 ## Next Expansion Priorities
 
 - [ ] Expand handcrafted & procedural encounter library from ~25 to 150+ including multi-stage sect arcs, tournaments, and NPC-specific quests

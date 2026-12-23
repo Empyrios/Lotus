@@ -8,12 +8,13 @@ import {
 import { formatWorldDate } from '../core/time';
 import { getItemDef } from '../data/items';
 import { RECIPES } from '../data/recipes';
-import { REGION_MAP } from '../data/regions';
+import { REGION_MAP, REGIONS } from '../data/regions';
 import { canCraftRecipe } from '../systems/crafting';
 import { getMarketStock, getRegionalPrice } from '../systems/economy';
 import { RANK_LABELS } from '../systems/factions';
 import { getEstimatedNpcRealm } from '../systems/npcSim';
 import { h } from './helpers';
+import { renderPortraitSvg } from './portraitGen';
 
 export function renderWorldMapPanel(engine: GameEngine, onClose: () => void): HTMLElement {
   const s = engine.currentState;
@@ -71,8 +72,15 @@ export function renderWorldMapPanel(engine: GameEngine, onClose: () => void): HT
 
   body.appendChild(h('div', { className: 'world-map-wrap' }, [canvas]));
   body.appendChild(
+    h('div', { className: 'row-flex spacer-top' }, REGIONS.map((r) =>
+      h('span', { className: 'badge', style: `color:${r.accentColor};border-color:${r.accentColor};` }, [
+        `${r.name} (D${r.dangerLevel})`,
+      ]),
+    )),
+  );
+  body.appendChild(
     h('div', { className: 'muted spacer-top' }, [
-      'Click any discovered landmark below to fast travel across the Nine-Petal Continent (consumes travel days).',
+      'Click any discovered landmark below to fast travel across the 144×144 Nine-Petal Continent (consumes travel days).',
     ]),
   );
 
@@ -120,15 +128,28 @@ export function renderNpcDirectoryPanel(engine: GameEngine, onClose: () => void)
   );
 
   const grid = h('div', { className: 'panel-grid' });
-  for (const npc of sorted.slice(0, 32)) {
+  for (const npc of sorted.slice(0, 36)) {
     const rel = npc.relationships['player'];
     const fac = npc.factionId ? s.factions[npc.factionId]?.name : 'Independent';
+    const pDiv = h('div');
+    pDiv.innerHTML = renderPortraitSvg(npc.portrait, {
+      gender: npc.gender,
+      path: npc.path,
+      realm: npc.realm,
+      size: 52,
+    });
     const card = h('div', { className: 'card' }, [
-      h('div', { className: 'card-title' }, [`${npc.name} · ${npc.title}`]),
-      h('div', { className: 'muted' }, [
-        `${getEstimatedNpcRealm(npc, s.player.attributes.wisdom)} · ${npc.path.toUpperCase()} · ${fac}`,
+      h('div', { className: 'npc-header' }, [
+        pDiv,
+        h('div', {}, [
+          h('div', { className: 'card-title' }, [`${npc.name} · ${npc.title}`]),
+          h('div', { className: 'muted' }, [
+            `${getEstimatedNpcRealm(npc, s.player.attributes.wisdom)} · ${npc.path.toUpperCase()}`,
+          ]),
+        ]),
       ]),
-      h('div', { className: 'stat-row spacer-top' }, ['Last Region', REGION_MAP[npc.lastKnownRegion].name]),
+      h('div', { className: 'stat-row' }, ['Faction', fac ?? 'Independent']),
+      h('div', { className: 'stat-row' }, ['Last Region', REGION_MAP[npc.lastKnownRegion].name]),
       h('div', { className: 'stat-row' }, ['Relation', `${rel?.tag ?? 'stranger'} (${rel?.affinity ?? 0})`]),
       h('div', { className: 'stat-row' }, ['Wealth', `${npc.spiritStones} stones`]),
     ]);

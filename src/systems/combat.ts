@@ -63,7 +63,7 @@ export function buildEnemyCombatant(enemy: EnemyDef, scaleMult = 1): Combatant {
     atk: Math.round(enemy.atk * scaleMult),
     def: Math.round(enemy.def * scaleMult),
     speed: Math.round(enemy.speed * (0.95 + scaleMult * 0.05)),
-    crit: enemy.isBoss ? 0.16 : 0.09,
+    crit: enemy.isBoss ? 0.19 : 0.11,
     techniques: [...enemy.techniques],
     cooldowns: {},
     statuses: [],
@@ -117,23 +117,41 @@ export function createCombat(
   tribulationTotalWaves?: number,
 ): CombatState {
   state.uidCounter += 1;
+  // Unforgiving mode raises enemy lethality noticeably
+  if (state.player.difficulty === 'unforgiving' && kind !== 'spar') {
+    enemy.hp = Math.round(enemy.hp * 1.26);
+    enemy.maxHp = enemy.hp;
+    enemy.atk = Math.round(enemy.atk * 1.24);
+    enemy.def = Math.round(enemy.def * 1.18);
+  }
   const player = buildPlayerCombatant(state);
+  const startLogs: CombatState['log'] = [
+    {
+      turn: 1,
+      text:
+        kind === 'tribulation'
+          ? `Thunder gathers above! Heavenly Tribulation Wave ${tribulationWave ?? 1}/${tribulationTotalWaves ?? 1}: ${enemy.name} descends!`
+          : `Hostile pressure erupts! You face ${enemy.name}.`,
+      tone: 'warn',
+    },
+  ];
+  if (state.player.ambushBonusNextCombat && kind !== 'tribulation') {
+    state.player.ambushBonusNextCombat = false;
+    addOrRefreshStatus(player, 'intent', 2, 35);
+    addOrRefreshStatus(enemy, 'armor_break', 2, 22);
+    startLogs.push({
+      turn: 1,
+      text: 'Your prepared Formation Ambush catches the foe off-guard! (+Intent, Enemy Armor-Break)',
+      tone: 'crit',
+    });
+  }
   const combat: CombatState = {
     id: `cbt_${state.uidCounter}`,
     turn: 1,
     kind,
     player,
     enemy,
-    log: [
-      {
-        turn: 1,
-        text:
-          kind === 'tribulation'
-            ? `Thunder gathers above! Heavenly Tribulation Wave ${tribulationWave ?? 1}/${tribulationTotalWaves ?? 1}: ${enemy.name} descends!`
-            : `Hostile pressure erupts! You face ${enemy.name}.`,
-        tone: 'warn',
-      },
-    ],
+    log: startLogs,
     result: 'ongoing',
     tribulationWave,
     tribulationTotalWaves,
@@ -165,8 +183,8 @@ function computeRealmSuppression(attacker: Combatant, defender: Combatant): numb
   const diff = getRealmRankNumeric(attacker.realm, attacker.substage) -
     getRealmRankNumeric(defender.realm, defender.substage);
   if (diff === 0) return 1.0;
-  // Significant yet surmountable with preparation & counters
-  return Math.min(2.1, Math.max(0.42, 1 + diff * 0.085));
+  // Harsh realm gap honoring Xianxia hierarchy while still rewardingly breakable via strategy
+  return Math.min(2.5, Math.max(0.32, 1 + diff * 0.13));
 }
 
 function chooseEnemyIntent(combat: CombatState, rng: SeededRNG): void {
@@ -495,11 +513,23 @@ export function stepCombatTurn(
     return combat;
   }
 
-  // Enemy AI turn
+  // Enemy AI turn — smarter targeting & Boss Phase 2 enrage
   const enemyTechs = e.techniques
     .map((id) => getTechniqueDef(id))
     .filter((t): t is TechniqueDef => !!t && t.kind !== 'passive' && e.qi >= t.qiCost && (e.cooldowns[t.id] ?? 0) <= 0);
-  const chosenEnemyTech = enemyTechs.length > 0 ? rng.pick(enemyTechs) : null;
+  if (e.isBoss && e.hp < e.maxHp * 0.45 && !getStatus(e, 'qi_surge')) {
+    addOrRefreshStatus(e, 'qi_surge', 3, 28);
+    combat.log.push({ turn: combat.turn, text: `${e.name} erupts with desperate blood-intent! (Phase 2 Enrage)`, tone: 'warn' });
+  }
+  let chosenEnemyTech: TechniqueDef | null = null;
+  if (enemyTechs.length > 0) {
+    if (e.hp < e.maxHp * 0.36) {
+      chosenEnemyTech = enemyTechs.find((t) => t.kind === 'defense' || t.kind === 'support') ?? null;
+    }
+    if (!chosenEnemyTech) {
+      chosenEnemyTech = [...enemyTechs].sort((a, b) => b.power - a.power)[0] ?? rng.pick(enemyTechs);
+    }
+  }
   executeTechnique(combat, e, p, chosenEnemyTech, rng, playerStats.tribulationResist);
 
   // Tick statuses on both sides
@@ -548,19 +578,37 @@ export function resolveCombatRewards(
   const p = state.player;
 
   if (combat.result === 'defeat') {
-    const stoneLoss = Math.min(p.spiritStones, Math.max(10, Math.round(p.spiritStones * 0.2)));
+    const isHard = p.difficulty === 'unforgiving';
+    if (combat.kind === 'tribulation' && isHard) {
+      p.dead = true;
+      p.deathReason = `Turned to ash beneath ${combat.enemy.name} during Heavenly Tribulation.`;
+      summaries.push(`DAO FALL: ${p.deathReason}`);
+      combat.rewardsSummary = summaries;
+      return summaries;
+    }
+    const stoneLoss = Math.min(p.spiritStones, Math.max(12, Math.round(p.spiritStones * (isHard ? 0.35 : 0.2))));
     p.spiritStones -= stoneLoss;
-    p.hp = Math.max(1, Math.round(p.maxHp * 0.22));
-    p.stability = Math.max(15, p.stability - 12);
+    p.hp = Math.max(1, Math.round(p.maxHp * (isHard ? 0.14 : 0.25)));
+    p.stability = Math.max(10, p.stability - (isHard ? 18 : 12));
+    if (isHard) p.foundation = Math.max(20, p.foundation - 8);
     p.injuries.push({
       id: `inj_def_${state.day}`,
       name: combat.kind === 'tribulation' ? 'Tribulation Scorch' : 'Crushed Meridians',
       severity: 'severe',
-      effectText: '-18% combat stats until healed',
-      daysToHeal: 60,
-      statPenaltyPct: 18,
+      effectText: isHard ? '-22% combat stats until healed' : '-18% combat stats until healed',
+      daysToHeal: isHard ? 90 : 60,
+      statPenaltyPct: isHard ? 22 : 18,
     });
-    summaries.push(`Defeated! Lost ${stoneLoss} spirit stones and suffered severe injuries.`);
+    let droppedNote = '';
+    if (isHard && p.inventory.length > 0 && rng.chance(0.45)) {
+      const equipped = new Set(Object.values(p.equipment));
+      const dropIdx = p.inventory.findIndex((i) => !equipped.has(i.uid));
+      if (dropIdx >= 0) {
+        const lost = p.inventory.splice(dropIdx, 1)[0]!;
+        droppedNote = ` Dropped ${getItemDef(lost.itemId)?.name ?? 'an item'}.`;
+      }
+    }
+    summaries.push(`Defeated! Lost ${stoneLoss} spirit stones and suffered severe injuries.${droppedNote}`);
     p.chronicle.push(`Day ${state.day}: Narrowly survived defeat against ${combat.enemy.name}.`);
     combat.rewardsSummary = summaries;
     return summaries;

@@ -8,6 +8,7 @@ import { BACKGROUND_MAP, CONSTITUTION_MAP, SPIRIT_ROOT_MAP, TITLE_MAP } from '..
 import { evaluateBreakthrough } from '../systems/cultivation';
 import { getTile } from '../systems/worldGen';
 import { bar, h } from './helpers';
+import { renderPortraitSvg } from './portraitGen';
 
 export function renderCultivationPanel(engine: GameEngine, onClose: () => void): HTMLElement {
   const s = engine.currentState;
@@ -212,12 +213,21 @@ export function renderCharacterPanel(engine: GameEngine): HTMLElement {
   ]);
   concealBtn.addEventListener('click', () => engine.toggleConcealment());
 
+  const pBox = h('div');
+  pBox.innerHTML = renderPortraitSvg(p.portrait, { gender: p.gender, path: p.primaryPath, realm: p.realm, size: 78 });
+
   body.appendChild(
     h('div', { className: 'panel-grid' }, [
       h('div', { className: 'card' }, [
-        h('div', { className: 'row-flex', style: 'justify-content:space-between;' }, [
-          h('div', { className: 'card-title' }, [p.name]),
-          concealBtn,
+        h('div', { className: 'npc-header' }, [
+          pBox,
+          h('div', { style: 'flex:1;' }, [
+            h('div', { className: 'row-flex', style: 'justify-content:space-between;' }, [
+              h('div', { className: 'card-title' }, [p.name]),
+              concealBtn,
+            ]),
+            h('div', { className: 'muted' }, [`${p.difficulty.toUpperCase()} MODE`]),
+          ]),
         ]),
         h('div', { className: 'stat-row' }, ['Realm', formatRealmLabel(p.realm, p.substage)]),
         h('div', { className: 'stat-row' }, ['Origin', bg?.name ?? p.backgroundId]),

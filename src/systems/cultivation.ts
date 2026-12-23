@@ -219,8 +219,9 @@ export function performMeditation(
     stabilityDelta = Math.max(1, Math.round(days * 0.06));
   }
 
-  // Raw Qi per day scaled by realm so higher realms genuinely demand stronger veins & pills.
-  const basePerDay = (0.7 + p.attributes.spirit * 0.08 + Math.pow(realm.index + 1, 1.25) * 0.9) * localQi * weatherMult;
+  // Raw Qi per day scaled by realm and difficulty so veins, pills, and inheritances truly matter.
+  const diffMult = p.difficulty === 'unforgiving' ? 0.56 : 0.92;
+  const basePerDay = (0.62 + p.attributes.spirit * 0.075 + Math.pow(realm.index + 1, 1.25) * 0.85) * localQi * weatherMult * diffMult;
   const rawQi = basePerDay * days * stats.cultivationMult * modeSpeed;
   const pct = Math.max(1, (rawQi / required) * 100);
 
@@ -337,14 +338,15 @@ export function evaluateBreakthrough(player: PlayerState): BreakthroughCheck {
     reasons.push(`Requires ${nextRealm.stoneCostToBreak} spirit stones (have ${player.spiritStones}).`);
   }
 
+  const baseMajor = player.difficulty === 'unforgiving' ? 0.48 : 0.62;
   const chance = Math.min(
-    0.96,
+    0.94,
     Math.max(
-      0.22,
-      0.62 -
-        realm.index * 0.03 +
-        (player.foundation - 70) * 0.005 +
-        (player.stability - 65) * 0.004 +
+      0.16,
+      baseMajor -
+        realm.index * 0.036 +
+        (player.foundation - 75) * 0.0055 +
+        (player.stability - 70) * 0.0045 +
         (player.daoPoints - nextRealm.daoRequired) * 0.003 +
         stats.breakthroughBonus,
     ),

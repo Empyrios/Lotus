@@ -11,6 +11,7 @@ import type {
 } from '../core/types';
 import { FACTIONS } from '../data/factions';
 import { ALL_PATH_IDS } from '../data/paths';
+import { generateNpcPortrait } from '../data/portraits';
 import { getNextRealm, getRealmDef, REALMS } from '../data/realms';
 import { TECHNIQUES } from '../data/techniques';
 
@@ -58,7 +59,7 @@ function pickTechniquesForPath(path: PathId, realmIdx: number): string[] {
 export function generateInitialNpcs(
   seed: number,
   pois: readonly PoiNode[],
-  count = 48,
+  count = 72,
 ): NpcEntity[] {
   const rng = new SeededRNG(seed ^ 0x99f2c1);
   const npcs: NpcEntity[] = [];
@@ -148,7 +149,8 @@ export function generateInitialNpcs(
       inventoryIds: ['qi_pill_minor'],
       techniques: pickTechniquesForPath(path, realmIdx),
       deeds: [`Began residing around ${homePoi.name}.`],
-      isConcealed: rng.chance(0.28),
+      isConcealed: rng.chance(0.32),
+      portrait: generateNpcPortrait(seed + i * 31, gender, path, alignment),
     };
     npcs.push(npc);
   }
@@ -235,10 +237,10 @@ export function simulateLivingWorld(
       continue;
     }
 
-    // Cultivation progression
-    const cultGain = stepFactor * (2.6 + (npc.personality.ambition / 100) * 3.8);
+    // Cultivation progression (aggressive living-world competition!)
+    const cultGain = stepFactor * (3.2 + (npc.personality.ambition / 100) * 4.4);
     npc.qiProgress += cultGain;
-    npc.spiritStones += Math.round(stepFactor * (8 + getRealmDef(npc.realm).index * 16));
+    npc.spiritStones += Math.round(stepFactor * (12 + getRealmDef(npc.realm).index * 22));
 
     // Attempt breakthroughs
     if (npc.qiProgress >= 100) {

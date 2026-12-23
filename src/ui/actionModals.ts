@@ -5,6 +5,7 @@ import { formatRealmLabel } from '../data/realms';
 import { getTechniqueDef } from '../data/techniques';
 import { checkChoiceRequirements } from '../systems/encounters';
 import { bar, esc, h } from './helpers';
+import { renderPortraitSvg } from './portraitGen';
 
 export function renderEncounterModal(engine: GameEngine): HTMLElement {
   const s = engine.currentState;
@@ -35,11 +36,16 @@ export function renderEncounterModal(engine: GameEngine): HTMLElement {
     if (active.involvedNpcId) {
       const npc = s.npcs.find((n) => n.id === active.involvedNpcId);
       if (npc) {
+        const pv = h('div');
+        pv.innerHTML = renderPortraitSvg(npc.portrait, { gender: npc.gender, path: npc.path, realm: npc.realm, size: 54 });
         body.appendChild(
-          h('div', { className: 'card', style: 'margin-bottom:10px;border-color:var(--gold);' }, [
-            h('strong', {}, [`Encountered: ${npc.name} (${npc.title})`]),
-            h('div', { className: 'muted' }, [
-              `${npc.isConcealed ? 'Concealed Aura' : formatRealmLabel(npc.realm, npc.substage)} · Path: ${npc.path}`,
+          h('div', { className: 'card npc-header', style: 'margin-bottom:10px;border-color:var(--gold);' }, [
+            pv,
+            h('div', {}, [
+              h('strong', {}, [`Encountered: ${npc.name} (${npc.title})`]),
+              h('div', { className: 'muted' }, [
+                `${npc.isConcealed ? 'Concealed Aura' : formatRealmLabel(npc.realm, npc.substage)} · Path: ${npc.path}`,
+              ]),
             ]),
           ]),
         );
@@ -104,13 +110,25 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
     const realmTxt = !isPlayer && u.concealed && !u.scoutedByPlayer
       ? 'Concealed Realm (?)'
       : formatRealmLabel(u.realm, u.substage);
+    const npcObj = !isPlayer && u.npcId ? s.npcs.find((n) => n.id === u.npcId) : undefined;
+    const pDiv = h('div');
+    if (isPlayer) {
+      pDiv.innerHTML = renderPortraitSvg(s.player.portrait, { gender: s.player.gender, path: u.path, realm: u.realm, size: 48 });
+    } else if (npcObj) {
+      pDiv.innerHTML = renderPortraitSvg(npcObj.portrait, { gender: npcObj.gender, path: u.path, realm: u.realm, size: 48 });
+    }
     unit.appendChild(
-      h('div', { className: 'row-flex', style: 'justify-content:space-between;' }, [
-        h('strong', { style: `color:${isPlayer ? 'var(--jade-accent)' : '#ef8d82'}` }, [u.name]),
-        h('span', { className: 'muted' }, [realmTxt]),
+      h('div', { className: 'npc-header' }, [
+        ...(isPlayer || npcObj ? [pDiv] : []),
+        h('div', { style: 'flex:1;' }, [
+          h('div', { className: 'row-flex', style: 'justify-content:space-between;' }, [
+            h('strong', { style: `color:${isPlayer ? 'var(--jade-accent)' : '#ef8d82'}` }, [u.name]),
+            h('span', { className: 'muted' }, [realmTxt]),
+          ]),
+          h('div', { className: 'muted' }, [`Path: ${u.path.toUpperCase()} · ATK ${u.atk} · DEF ${u.def}`]),
+        ]),
       ]),
     );
-    unit.appendChild(h('div', { className: 'muted', style: 'margin:4px 0 6px;' }, [`Path: ${u.path.toUpperCase()} · ATK ${u.atk} · DEF ${u.def}`]));
 
     const mkBar = (label: string, val: number, max: number, cls: string) =>
       h('div', { className: 'row-flex', style: 'justify-content:space-between;margin:3px 0;' }, [

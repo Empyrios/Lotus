@@ -1,11 +1,13 @@
 import type { GameEngine } from '../core/gameState';
 import { AUTOSAVE_SLOT, importSaveJson, listSaves } from '../core/save';
 import { formatWorldDate } from '../core/time';
-import type { PathId } from '../core/types';
+import type { DifficultyMode, PathId, PortraitConfig } from '../core/types';
 import { PATHS } from '../data/paths';
+import { defaultPortraitForBackground, PORTRAIT_OPTIONS, randomPortrait } from '../data/portraits';
 import { formatRealmLabel } from '../data/realms';
 import { BACKGROUNDS, CONSTITUTIONS, SPIRIT_ROOTS } from '../data/traits';
 import { esc, h } from './helpers';
+import { renderPortraitSvg } from './portraitGen';
 
 export function renderMainMenu(
   engine: GameEngine,
@@ -17,9 +19,9 @@ export function renderMainMenu(
 
   const card = h('div', { className: 'menu-card' }, [
     h('div', { className: 'menu-emblem' }, ['LOTUS']),
-    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Continent']),
+    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Continent · v0.2']),
     h('p', { className: 'menu-tagline' }, [
-      'Begin as dust in a merciless cultivation world. Outscheme rivals, temper your foundation, survive Heaven’s tribulations, and carve an Immortal Grotto of your own.',
+      'Begin as dust across a vast 144×144 world of 9 regions, 72 rival cultivators, ancient ruins, and unforgiving Heavenly Tribulations.',
     ]),
   ]);
 
@@ -50,7 +52,6 @@ export function renderMainMenu(
     actions.appendChild(b);
   }
 
-  // Import save JSON
   const importBtn = h('button', { className: 'btn btn-sm' }, ['Import Save File (JSON)']);
   const fileInput = h('input', { type: 'file', accept: '.json' });
   fileInput.style.display = 'none';
@@ -81,55 +82,98 @@ export function renderCharacterCreation(
 ): HTMLElement {
   let name = 'Shen Yuan';
   let gender: 'male' | 'female' = 'male';
+  let difficulty: DifficultyMode = 'unforgiving';
+  let skipTutorial = false;
   let backgroundId = BACKGROUNDS[0]!.id;
-  let spiritRootId = SPIRIT_ROOTS[2]!.id;
+  let spiritRootId = SPIRIT_ROOTS[1]!.id;
   let constitutionId = CONSTITUTIONS[0]!.id;
   let primaryPath: PathId = BACKGROUNDS[0]!.preferredPath;
   let seedLabel = `LOTUS-${Math.floor(1000 + Math.random() * 9000)}`;
+  let portrait: PortraitConfig = defaultPortraitForBackground(backgroundId, gender, primaryPath);
 
   const wrap = h('div', { className: 'fullscreen-overlay' });
   const card = h('div', { className: 'creation-card' });
 
   const rerender = () => {
     card.innerHTML = '';
+    const back = h('button', { className: 'btn btn-sm' }, ['Back']);
+    back.addEventListener('click', onCancel);
     card.appendChild(
       h('div', { className: 'row-flex', style: 'justify-content:space-between;' }, [
-        h('h2', { className: 'modal-title', style: 'font-size:1.4em;' }, ['Forge Your Mortal Vessel']),
-        (() => {
-          const back = h('button', { className: 'btn btn-sm' }, ['Back']);
-          back.addEventListener('click', onCancel);
-          return back;
-        })(),
+        h('h2', { className: 'modal-title', style: 'font-size:1.35em;' }, ['Forge Your Mortal Vessel']),
+        back,
       ]),
     );
 
-    // Top row inputs
+    // Custom Portrait Preview + Customization Panel
+    const previewBox = h('div', { className: 'portrait-preview-wrap' });
+    previewBox.innerHTML = renderPortraitSvg(portrait, { gender, path: primaryPath, realm: 'mortal', size: 120 });
+    const randLook = h('button', { className: 'btn btn-sm spacer-top', style: 'width:100%;' }, ['Randomize Look']);
+    randLook.addEventListener('click', () => {
+      portrait = randomPortrait(gender);
+      rerender();
+    });
+    previewBox.appendChild(randLook);
+
+    const pControls = h('div', { className: 'creation-grid', style: 'flex:1;margin-top:0;' });
+    const mkSel = (label: string, items: { label: string; value: string }[], curr: string, onChange: (v: string) => void) => {
+      const sel = h('select', {}, items.map((it) => h('option', { value: it.value, selected: it.value === curr }, [it.label]))) as HTMLSelectElement;
+      sel.addEventListener('change', () => { onChange(sel.value); rerender(); });
+      return h('div', {}, [h('label', { className: 'field-label' }, [label]), sel]);
+    };
+    pControls.append(
+      mkSel('Skin Tone', PORTRAIT_OPTIONS.skinTones, portrait.skinTone, (v) => { portrait.skinTone = v; }),
+      mkSel('Hair Style', PORTRAIT_OPTIONS.hairStyles.map((l, i) => ({ label: l, value: String(i) })), String(portrait.hairStyle), (v) => { portrait.hairStyle = Number(v); }),
+      mkSel('Hair Color', PORTRAIT_OPTIONS.hairColors, portrait.hairColor, (v) => { portrait.hairColor = v; }),
+      mkSel('Eye Color', PORTRAIT_OPTIONS.eyeColors, portrait.eyeColor, (v) => { portrait.eyeColor = v; }),
+      mkSel('Robe Style', PORTRAIT_OPTIONS.robeStyles.map((l, i) => ({ label: l, value: String(i) })), String(portrait.robeStyle), (v) => { portrait.robeStyle = Number(v); }),
+      mkSel('Robe Color', PORTRAIT_OPTIONS.robeColors, portrait.robeColor, (v) => { portrait.robeColor = v; }),
+      mkSel('Accessory', PORTRAIT_OPTIONS.accessories.map((l, i) => ({ label: l, value: String(i) })), String(portrait.accessory), (v) => { portrait.accessory = Number(v); }),
+    );
+    card.appendChild(h('div', { className: 'portrait-studio card spacer-top' }, [previewBox, pControls]));
+
+    // Identity & Difficulty row
     const row = h('div', { className: 'creation-grid' });
-    const nameInput = h('input', { type: 'text', value: name, placeholder: 'Daoist Name' });
+    const nameInput = h('input', { type: 'text', value: name, placeholder: 'Daoist Name' }) as HTMLInputElement;
     nameInput.addEventListener('input', () => { name = nameInput.value; });
     row.appendChild(h('div', {}, [h('label', { className: 'field-label' }, ['Name']), nameInput]));
 
     const genderSel = h('select', {}, [
       h('option', { value: 'male', selected: gender === 'male' }, ['Male']),
       h('option', { value: 'female', selected: gender === 'female' }, ['Female']),
-    ]);
-    genderSel.addEventListener('change', () => { gender = genderSel.value as 'male' | 'female'; });
+    ]) as HTMLSelectElement;
+    genderSel.addEventListener('change', () => {
+      gender = genderSel.value as 'male' | 'female';
+      portrait = defaultPortraitForBackground(backgroundId, gender, primaryPath);
+      rerender();
+    });
     row.appendChild(h('div', {}, [h('label', { className: 'field-label' }, ['Form']), genderSel]));
 
-    const seedInput = h('input', { type: 'text', value: seedLabel });
+    const diffSel = h('select', {}, [
+      h('option', { value: 'unforgiving', selected: difficulty === 'unforgiving' }, ['Unforgiving (Harsh Xianxia — Recommended)']),
+      h('option', { value: 'standard', selected: difficulty === 'standard' }, ['Standard (Balanced)']),
+    ]) as HTMLSelectElement;
+    diffSel.addEventListener('change', () => { difficulty = diffSel.value as DifficultyMode; });
+    row.appendChild(h('div', {}, [h('label', { className: 'field-label' }, ['Difficulty']), diffSel]));
+
+    const seedInput = h('input', { type: 'text', value: seedLabel }) as HTMLInputElement;
     seedInput.addEventListener('input', () => { seedLabel = seedInput.value; });
     row.appendChild(h('div', {}, [h('label', { className: 'field-label' }, ['World Seed']), seedInput]));
     card.appendChild(row);
 
-    // Randomize button
-    const rollRow = h('div', { className: 'row-flex spacer-top' });
-    const rollBtn = h('button', { className: 'btn btn-sm' }, ['Roll Fate (Random Talent)']);
+    // Randomize talent button
+    const rollRow = h('div', { className: 'row-flex spacer-top', style: 'justify-content:space-between;' });
+    const rollBtn = h('button', { className: 'btn btn-sm' }, ['Roll Fate (Random Root & Body)']);
     rollBtn.addEventListener('click', () => {
       spiritRootId = SPIRIT_ROOTS[Math.floor(Math.random() * SPIRIT_ROOTS.length)]!.id;
       constitutionId = CONSTITUTIONS[Math.floor(Math.random() * CONSTITUTIONS.length)]!.id;
       rerender();
     });
-    rollRow.appendChild(rollBtn);
+    const tutLabel = h('label', { className: 'row-flex muted', style: 'cursor:pointer;' });
+    const tutChk = h('input', { type: 'checkbox', checked: !skipTutorial }) as HTMLInputElement;
+    tutChk.addEventListener('change', () => { skipTutorial = !tutChk.checked; });
+    tutLabel.append(tutChk, 'Enable Interactive Opening Tutorial');
+    rollRow.append(rollBtn, tutLabel);
     card.appendChild(rollRow);
 
     // Backgrounds
@@ -144,52 +188,61 @@ export function renderCharacterCreation(
       el.addEventListener('click', () => {
         backgroundId = bg.id;
         primaryPath = bg.preferredPath;
+        portrait = defaultPortraitForBackground(backgroundId, gender, primaryPath);
         rerender();
       });
       bgGrid.appendChild(el);
     }
     card.appendChild(bgGrid);
 
-    // Talent dropdowns
+    // Talents
     const talentRow = h('div', { className: 'creation-grid spacer-top' });
     const rootSel = h('select', {}, SPIRIT_ROOTS.map((r) =>
       h('option', { value: r.id, selected: r.id === spiritRootId }, [`${r.name} [${r.grade.toUpperCase()}] ×${r.cultivationMult}`]),
-    ));
+    )) as HTMLSelectElement;
     rootSel.addEventListener('change', () => { spiritRootId = rootSel.value; rerender(); });
-    const rootDef = SPIRIT_ROOTS.find((r) => r.id === spiritRootId)!;
     talentRow.appendChild(h('div', {}, [
       h('label', { className: 'field-label' }, ['Spirit Root']),
       rootSel,
-      h('div', { className: 'muted', style: 'margin-top:4px' }, [rootDef.description]),
+      h('div', { className: 'muted', style: 'margin-top:4px' }, [SPIRIT_ROOTS.find((r) => r.id === spiritRootId)!.description]),
     ]));
 
     const consSel = h('select', {}, CONSTITUTIONS.map((c) =>
       h('option', { value: c.id, selected: c.id === constitutionId }, [`${c.name} [${c.grade.toUpperCase()}]`]),
-    ));
+    )) as HTMLSelectElement;
     consSel.addEventListener('change', () => { constitutionId = consSel.value; rerender(); });
-    const consDef = CONSTITUTIONS.find((c) => c.id === constitutionId)!;
     talentRow.appendChild(h('div', {}, [
       h('label', { className: 'field-label' }, ['Constitution']),
       consSel,
-      h('div', { className: 'muted', style: 'margin-top:4px' }, [consDef.description]),
+      h('div', { className: 'muted', style: 'margin-top:4px' }, [CONSTITUTIONS.find((c) => c.id === constitutionId)!.description]),
     ]));
 
     const pathSel = h('select', {}, PATHS.map((p) =>
       h('option', { value: p.id, selected: p.id === primaryPath }, [`${p.glyph} ${p.name} Path`]),
-    ));
+    )) as HTMLSelectElement;
     pathSel.addEventListener('change', () => { primaryPath = pathSel.value as PathId; rerender(); });
-    const pathDef = PATHS.find((p) => p.id === primaryPath)!;
     talentRow.appendChild(h('div', {}, [
       h('label', { className: 'field-label' }, ['Primary Dao Path']),
       pathSel,
-      h('div', { className: 'muted', style: 'margin-top:4px' }, [pathDef.description]),
+      h('div', { className: 'muted', style: 'margin-top:4px' }, [PATHS.find((p) => p.id === primaryPath)!.description]),
     ]));
     card.appendChild(talentRow);
 
     const startRow = h('div', { className: 'row-flex spacer-top', style: 'justify-content:flex-end;' });
     const startBtn = h('button', { className: 'btn btn-gold' }, ['Step Into the Nine-Petal Continent']);
     startBtn.addEventListener('click', () => {
-      engine.newGame({ name, gender, backgroundId, spiritRootId, constitutionId, primaryPath, seedLabel });
+      engine.newGame({
+        name,
+        gender,
+        portrait: { ...portrait },
+        difficulty,
+        skipTutorial,
+        backgroundId,
+        spiritRootId,
+        constitutionId,
+        primaryPath,
+        seedLabel,
+      });
       onCreated();
     });
     startRow.appendChild(startBtn);

@@ -4,9 +4,12 @@ import { formatRealmLabel } from '../data/realms';
 import { REGION_MAP } from '../data/regions';
 import type { WorldScene } from '../phaser/WorldScene';
 import { renderAuctionModal, renderCombatModal, renderEncounterModal } from './actionModals';
+import { renderActivitiesPanel, renderDelveModal } from './activitiesPanel';
 import { renderCharacterPanel, renderCultivationPanel, renderInventoryPanel } from './characterPanels';
 import { bar, h } from './helpers';
 import { renderCharacterCreation, renderMainMenu } from './menuAndCreation';
+import { renderPortraitSvg } from './portraitGen';
+import { renderTutorialBanner } from './tutorial';
 import {
   renderJournalHistoryPanel,
   renderMarketCraftingPanel,
@@ -20,6 +23,7 @@ type ScreenMode = 'menu' | 'creation' | 'playing';
 type ModalId =
   | null
   | 'cultivation'
+  | 'activities'
   | 'character'
   | 'inventory'
   | 'map'
@@ -121,12 +125,24 @@ export class LotusUI {
     const reg = REGION_MAP[p.region];
     const weather = s.weather[p.region];
 
-    // Top HUD
+    // Top HUD with Custom Portrait
+    const pWrap = h('div', { className: 'portrait-hud' });
+    pWrap.innerHTML = renderPortraitSvg(p.portrait, {
+      gender: p.gender,
+      path: p.primaryPath,
+      realm: p.realm,
+      size: 40,
+      className: 'portrait-svg',
+    });
+
     const topHud = h('div', { className: 'hud-top' }, [
       h('div', { className: 'hud-group' }, [
+        pWrap,
         h('div', {}, [
           h('div', { className: 'hud-name' }, [p.name]),
-          h('div', { className: 'hud-meta' }, [formatRealmLabel(p.realm, p.substage)]),
+          h('div', { className: 'hud-meta' }, [
+            `${formatRealmLabel(p.realm, p.substage)}${p.difficulty === 'unforgiving' ? ' · ☠' : ''}`,
+          ]),
         ]),
         h('div', { className: 'mini-bars' }, [
           h('div', {}, [h('div', { className: 'bar-label' }, ['HP']), bar((p.hp / Math.max(1, p.maxHp)) * 100, 'bar-hp')]),
@@ -149,6 +165,7 @@ export class LotusUI {
     // Bottom Thumb-Friendly Dock
     const dockButtons: { id: ModalId | 'explore' | 'center'; glyph: string; label: string; primary?: boolean }[] = [
       { id: 'explore', glyph: '探', label: 'Explore', primary: true },
+      { id: 'activities', glyph: '歷', label: 'Activities', primary: true },
       { id: 'cultivation', glyph: '蓮', label: 'Cultivate', primary: true },
       { id: 'inventory', glyph: '囊', label: 'Bag & Arts' },
       { id: 'character', glyph: '身', label: 'Self' },
@@ -178,7 +195,31 @@ export class LotusUI {
     }
     this.root.appendChild(h('div', { className: 'hud-bottom' }, [dockRow]));
 
-    // Priority blocking overlays: Combat > Encounter > Auction > Standard Modal
+    // Dao Fall / Game Over overlay
+    if (p.dead) {
+      const ov = h('div', { className: 'fullscreen-overlay' });
+      const gc = h('div', { className: 'menu-card', style: 'border-color:var(--cinnabar);' }, [
+        h('div', { className: 'menu-emblem', style: 'color:var(--cinnabar);font-size:40px;' }, ['DAO FALL']),
+        h('p', { className: 'menu-tagline' }, [
+          p.deathReason ?? 'Your soul scattered across the Nine-Petal Continent.',
+        ]),
+        h('div', { className: 'muted', style: 'margin-bottom:14px;' }, [
+          `${p.name} · ${formatRealmLabel(p.realm, p.substage)} · Kills: ${p.kills} · ${formatWorldDate(s.day)}`,
+        ]),
+      ]);
+      const ret = h('button', { className: 'btn btn-gold' }, ['Return to Main Menu']);
+      ret.addEventListener('click', () => {
+        this.activeModal = null;
+        this.mode = 'menu';
+        this.render();
+      });
+      gc.appendChild(ret);
+      ov.appendChild(gc);
+      this.root.appendChild(ov);
+      return;
+    }
+
+    // Priority blocking overlays: Combat > Encounter > Delve > Auction > Standard Modal
     if (s.activeCombat) {
       this.root.appendChild(renderCombatModal(this.engine));
       return;
@@ -187,18 +228,29 @@ export class LotusUI {
       this.root.appendChild(renderEncounterModal(this.engine));
       return;
     }
+    if (s.activeDelve) {
+      this.root.appendChild(renderDelveModal(this.engine));
+      return;
+    }
     if (s.activeAuction) {
       this.root.appendChild(renderAuctionModal(this.engine));
       return;
     }
 
+    // Interactive Tutorial Banner (non-blocking above dock)
+    if (!this.activeModal) {
+      const tut = renderTutorialBanner(this.engine);
+      if (tut) this.root.appendChild(tut);
+    }
+
     if (this.activeModal) {
       const titles: Record<Exclude<ModalId, null>, string> = {
         cultivation: 'Cultivation & Inner Grotto',
+        activities: 'Activities, Expeditions & Schemes',
         character: 'Character Chronicle',
         inventory: 'Satchel & Technique Library',
-        map: 'Nine-Petal Continent Map',
-        npcs: 'Persistent Cultivators',
+        map: 'Nine-Petal Continent Map (144×144)',
+        npcs: 'Persistent Cultivators (72)',
         sect: 'Sects & Regional Politics',
         market: 'Market, Alchemy & Refinement',
         journal: 'Rumours & World History',
@@ -226,6 +278,9 @@ export class LotusUI {
       switch (this.activeModal) {
         case 'cultivation':
           panel.appendChild(renderCultivationPanel(this.engine, closeModal));
+          break;
+        case 'activities':
+          panel.appendChild(renderActivitiesPanel(this.engine, closeModal));
           break;
         case 'character':
           panel.appendChild(renderCharacterPanel(this.engine));

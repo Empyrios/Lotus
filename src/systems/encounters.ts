@@ -63,17 +63,48 @@ export function selectRandomEncounter(state: GameState, rng: SeededRNG): Encount
   });
 
   if (eligible.length === 0) return null;
+  // Blend procedural context encounter (~18% of rolls) using live NPCs/ruins
   const rarityWeight: Record<string, number> = {
     mortal: 32,
     spirit: 24,
-    earth: 14,
-    heaven: 6,
-    immortal: 2,
+    earth: 16,
+    heaven: 8,
+    immortal: 3,
     primordial: 1,
   };
   return rng.weightedPick(
     eligible.map((enc) => ({ value: enc, weight: rarityWeight[enc.rarity] ?? 10 })),
   );
+}
+
+/**
+ * Generates a live contextual encounter referencing a persistent NPC or unclaimed POI
+ * in the player's current region so exploration stays surprising across hundreds of hours.
+ */
+export function synthesizeProceduralEncounter(state: GameState, rng: SeededRNG): ActiveEncounter | null {
+  const p = state.player;
+  const alive = state.npcs.filter((n) => n.alive);
+  if (alive.length === 0) return null;
+  const local = alive.filter((n) => n.lastKnownRegion === p.region);
+  const npc = local.length > 0 ? rng.pick(local) : rng.pick(alive);
+  npc.metPlayer = true;
+  npc.lastSeenDay = state.day;
+
+  const baseDef = ENCOUNTER_MAP['enc_npc_encounter_generic']!;
+  const weather = state.weather[p.region].replace('_', ' ');
+  const hooks = [
+    `Beneath ${weather} skies, ${npc.name} (${npc.title}) steps onto the ridge ahead, scanning your spirit aura with guarded intent.`,
+    `${npc.name} leans quietly against a weathered milestone, wiping ash from their blade. "Strange season for roaming alone, friend."`,
+    `You cross paths with ${npc.name} near a dry stream. Both of you pause, weighing the cost of drawing steel versus trading news.`,
+  ];
+  const active: ActiveEncounter = {
+    encounterId: baseDef.id,
+    title: `Path Crossing: ${npc.name}`,
+    text: rng.pick(hooks),
+    involvedNpcId: npc.id,
+  };
+  state.activeEncounter = active;
+  return active;
 }
 
 export function openEncounter(state: GameState, def: EncounterDef, rng: SeededRNG, poiId?: string): ActiveEncounter {

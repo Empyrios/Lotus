@@ -586,13 +586,14 @@ select:focus {
 /* ============= TOASTS ============= */
 .toast-container {
   position: fixed;
-  top: calc(68px + var(--safe-top));
-  right: 12px;
+  top: calc(82px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
   z-index: 80;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-width: 320px;
+  width: min(360px, calc(100vw - 24px));
   pointer-events: none;
 }
 
@@ -642,8 +643,11 @@ select:focus {
     font-size: 0.69em;
   }
   .toast-container {
+    top: calc(132px + var(--safe-top));
     left: 8px;
     right: 8px;
+    transform: none;
+    width: auto;
     max-width: none;
   }
 }
@@ -670,4 +674,74 @@ select:focus {
   background: rgba(201, 164, 92, 0.12);
   padding: 2px 7px;
   border-radius: 99px;
+}
+
+/* ============= PORTRAITS & TUTORIAL ============= */
+.portrait-studio {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+.portrait-preview-wrap {
+  width: 128px;
+  flex: 0 0 128px;
+  text-align: center;
+}
+
+.portrait-svg {
+  display: block;
+  border-radius: 10px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
+}
+
+.portrait-hud {
+  flex: 0 0 auto;
+  border-radius: 7px;
+}
+
+.tutorial-banner {
+  position: fixed;
+  bottom: calc(74px + var(--safe-bottom));
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 20px));
+  background: linear-gradient(180deg, rgba(30, 41, 38, 0.97) 0%, rgba(20, 28, 26, 0.98) 100%);
+  border: 1px solid var(--gold);
+  box-shadow: var(--shadow);
+  border-radius: 9px;
+  padding: 10px 14px;
+  z-index: 30;
+}
+
+.tutorial-title {
+  font-family: var(--font-serif);
+  color: var(--gold-bright);
+  font-weight: 700;
+  font-size: 0.96em;
+  margin-bottom: 3px;
+}
+
+.tutorial-body {
+  color: var(--parchment);
+  font-size: 0.86em;
+  line-height: 1.4;
+}
+
+.npc-header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+@media (max-width: 640px) {
+  .portrait-preview-wrap {
+    margin: 0 auto;
+  }
+  .tutorial-banner {
+    bottom: calc(68px + var(--safe-bottom));
+    padding: 8px 10px;
+  }
 }

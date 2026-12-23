@@ -1,6 +1,6 @@
 import type { GameState, SaveFile, SaveMeta } from './types';
 
-export const SAVE_VERSION = 1;
+export const SAVE_VERSION = 2;
 export const AUTOSAVE_SLOT = 'autosave';
 export const MANUAL_SLOTS = ['slot1', 'slot2', 'slot3'] as const;
 
@@ -14,8 +14,45 @@ type MigrationFn = (state: Record<string, unknown>) => Record<string, unknown>;
  * Keeps older saves loadable as schemas evolve.
  */
 const MIGRATIONS: Record<number, MigrationFn> = {
-  // Example for future schema changes:
-  // 1: (s) => ({ ...s, version: 2, newField: defaultValue }),
+  1: (s) => {
+    const defaultPortrait = {
+      skinTone: '#e8cbb0',
+      hairStyle: 1,
+      hairColor: '#1d1c22',
+      eyeColor: '#2c3d38',
+      robeStyle: 0,
+      robeColor: '#36594f',
+      accessory: 1,
+    };
+    const player = (s['player'] as Record<string, unknown>) ?? {};
+    const npcs = Array.isArray(s['npcs']) ? (s['npcs'] as Record<string, unknown>[]) : [];
+    const weather = { ...((s['weather'] as Record<string, unknown>) ?? {}) };
+    weather['golden_steppe'] ??= 'clear';
+    weather['bamboo_sea'] ??= 'mist';
+    weather['celestial_ruin'] ??= 'storm';
+    return {
+      ...s,
+      version: 2,
+      activeDelve: s['activeDelve'] ?? null,
+      weather,
+      player: {
+        ...player,
+        portrait: player['portrait'] ?? defaultPortrait,
+        difficulty: player['difficulty'] ?? 'unforgiving',
+        tutorialStep: typeof player['tutorialStep'] === 'number' ? player['tutorialStep'] : 7,
+        tutorialDone: typeof player['tutorialDone'] === 'boolean' ? player['tutorialDone'] : true,
+      },
+      npcs: npcs.map((n, idx) => ({
+        ...n,
+        portrait: n['portrait'] ?? {
+          ...defaultPortrait,
+          hairStyle: idx % 6,
+          robeStyle: idx % 5,
+          accessory: idx % 6,
+        },
+      })),
+    };
+  },
 };
 
 export function migrateState(raw: unknown, fromVersion: number): GameState {

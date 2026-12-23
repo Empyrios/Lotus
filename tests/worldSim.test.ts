@@ -27,7 +27,10 @@ describe('World Generation, Living World Simulation & Save System', () => {
     });
 
     expect(e1.currentState.pois.length).toBe(e2.currentState.pois.length);
-    expect(e1.currentState.npcs.length).toBe(48);
+    expect(e1.currentState.pois.length).toBeGreaterThanOrEqual(80);
+    expect(e1.currentState.mapWidth).toBe(144);
+    expect(e1.currentState.mapHeight).toBe(144);
+    expect(e1.currentState.npcs.length).toBe(72);
     expect(e1.currentState.npcs[0]?.name).toBe(e2.currentState.npcs[0]?.name);
   });
 

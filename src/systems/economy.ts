@@ -17,7 +17,7 @@ export function getRegionalPrice(item: ItemDef, region: RegionId, mode: 'buy' | 
   const r = REGION_MAP[region];
   const catMult = r.priceMultipliers[item.category] ?? 1.0;
   const base = item.value * catMult;
-  return Math.max(1, Math.round(mode === 'buy' ? base * 1.15 : base * 0.58));
+  return Math.max(1, Math.round(mode === 'buy' ? base * 1.32 : base * 0.42));
 }
 
 export function getMarketStock(region: RegionId, factionId?: string): ItemDef[] {
