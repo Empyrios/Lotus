@@ -1,5 +1,7 @@
 # LOTUS
 
+**Play Online:** https://empyrios.github.io/Lotus/
+
 **Lotus** is a single-player, mobile-first, 2D isometric open-world Xianxia cultivation RPG built with **Phaser 3**, **TypeScript**, and **Vite**.
 
 Inspired primarily by the unforgiving, systemic, resource-driven world of *Reverend Insanity* — while using 100% original lore, terminology, and mechanics — Lotus places you as a mortal walker on the **Nine-Petal Continent**. Wealth, lifespan, foundation purity, Dao comprehension, schemes, sect politics, living NPCs, regional economics, and Heavenly Tribulations all interact inside one interconnected simulation.
