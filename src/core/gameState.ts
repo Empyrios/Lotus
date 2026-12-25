@@ -88,6 +88,7 @@ import {
   schemePoisonNpc,
 } from '../systems/schemes';
 import { findPathInfinite, type GridPoint } from '../systems/pathfinding';
+import { claimGoalReward, DOCK_TAB_LABELS, getUnlockedDockTabs } from '../systems/goals';
 import { generateChunk, getOrGenerateTile, revealInfiniteFog } from '../systems/worldChunks';
 
 export interface NewCharacterConfig {
@@ -188,8 +189,10 @@ export class GameEngine {
       gender: cfg.gender,
       portrait,
       difficulty,
-      tutorialStep: cfg.skipTutorial ? 7 : 0,
+      tutorialStep: cfg.skipTutorial ? 5 : 0,
       tutorialDone: !!cfg.skipTutorial,
+      claimedGoalIds: [],
+      allTabsUnlocked: !!cfg.skipTutorial,
       dead: false,
       backgroundId: bg.id,
       spiritRootId: cfg.spiritRootId,
@@ -321,10 +324,29 @@ export class GameEngine {
         if (npc.rank === 'sect_master') fac.leaderNpcId = npc.id;
       }
     }
-    // Keep 3 visible starter NPCs right near Pine-Mist Village so players can click & scheme immediately!
-    if (npcs[0]) { npcs[0].x = 2; npcs[0].y = 1; npcs[0].metPlayer = true; }
-    if (npcs[1]) { npcs[1].x = -2; npcs[1].y = 2; npcs[1].metPlayer = true; }
-    if (npcs[2]) { npcs[2].x = 3; npcs[2].y = -2; npcs[2].metPlayer = true; }
+    // Keep 3 visible starter NPCs on guaranteed dry tiles near Pine-Mist Village
+    const findDryTile = (ox: number, oy: number): { x: number; y: number } => {
+      for (let r = 0; r <= 5; r++) {
+        for (let dy = -r; dy <= r; dy++) {
+          for (let dx = -r; dx <= r; dx++) {
+            const t = getOrGenerateTile(this.state!, ox + dx, oy + dy);
+            if (t.terrain !== 'water') return { x: ox + dx, y: oy + dy };
+          }
+        }
+      }
+      return { x: ox, y: oy };
+    };
+    for (const npc of npcs) {
+      const tile = getOrGenerateTile(this.state, npc.x, npc.y);
+      if (tile.terrain === 'water') {
+        const dry = findDryTile(npc.x, npc.y);
+        npc.x = dry.x;
+        npc.y = dry.y;
+      }
+    }
+    if (npcs[0]) { const d = findDryTile(2, 1); npcs[0].x = d.x; npcs[0].y = d.y; npcs[0].metPlayer = true; }
+    if (npcs[1]) { const d = findDryTile(-2, 2); npcs[1].x = d.x; npcs[1].y = d.y; npcs[1].metPlayer = true; }
+    if (npcs[2]) { const d = findDryTile(3, -2); npcs[2].x = d.x; npcs[2].y = d.y; npcs[2].metPlayer = true; }
 
     // Add starting items & auto-equip gear
     for (const si of bg.startingItems) {
@@ -428,7 +450,7 @@ export class GameEngine {
     this.advanceTime(travelDays);
 
     if (!s.player.tutorialDone && s.player.tutorialStep === 0) {
-      s.player.tutorialStep = 1;
+      this.setTutorialStep(1);
     }
 
     this.events.emit('player:moved', { x: dest.x, y: dest.y, path });
@@ -479,7 +501,7 @@ export class GameEngine {
     const s = this.currentState;
     if (s.activeCombat || s.activeEncounter || s.activeDelve) return;
     if (!s.player.tutorialDone && s.player.tutorialStep === 1) {
-      s.player.tutorialStep = 2;
+      this.setTutorialStep(2);
     }
     const tile = getOrGenerateTile(s, s.player.x, s.player.y);
     const poi = tile.poiId ? s.pois.find((p) => p.id === tile.poiId) : undefined;
@@ -529,9 +551,15 @@ export class GameEngine {
     const s = this.currentState;
     const res = performMeditation(s, days, this.rng, mode);
     if (!s.player.tutorialDone && s.player.tutorialStep === 2) {
-      s.player.tutorialStep = 3;
+      this.setTutorialStep(3);
     }
     this.advanceTime(days);
+    this.events.emit('world:callout', {
+      x: s.player.x,
+      y: s.player.y,
+      text: res.deviationTriggered ? 'Qi Deviation!' : `+${Math.round(res.qiGainedPct)}% Qi`,
+      color: res.deviationTriggered ? '#ef7367' : '#73f5cb',
+    });
     this.toast(res.message, res.deviationTriggered ? 'danger' : 'good');
     this.autosave();
     this.emitState();
@@ -557,6 +585,8 @@ export class GameEngine {
         p.hp = p.maxHp;
         p.qi = p.maxQi;
         const msg = `Advanced to ${check.nextLabel}!`;
+        this.events.emit('breakthrough:done', { realm: p.realm, substage: p.substage, isMajor: false });
+        this.events.emit('world:callout', { x: p.x, y: p.y, text: `✦ ${check.nextLabel}`, color: '#f2cf72' });
         this.toast(msg, 'good');
         this.autosave();
         this.emitState();
@@ -608,6 +638,8 @@ export class GameEngine {
 
     if (this.rng.chance(check.successChance)) {
       const msg = applyMajorBreakthroughSuccess(s, nextRealm.id);
+      this.events.emit('breakthrough:done', { realm: p.realm, substage: p.substage, isMajor: true });
+      this.events.emit('world:callout', { x: p.x, y: p.y, text: `★ ${nextRealm.name}!`, color: '#ffe082' });
       this.toast(msg, 'good');
       this.autosave();
       this.emitState();
@@ -1030,6 +1062,9 @@ export class GameEngine {
     const s = this.currentState;
     const r = performGatherActivity(s, this.rng);
     if (r.daysSpent > 0) this.advanceTime(r.daysSpent);
+    if (r.ok && !r.combatStarted) {
+      this.events.emit('world:callout', { x: s.player.x, y: s.player.y, text: '+Harvested!', color: '#80f5c4' });
+    }
     this.toast(r.message, r.combatStarted ? 'danger' : r.ok ? 'good' : 'warn');
     if (r.combatStarted && s.activeCombat) this.events.emit('combat:opened', s.activeCombat);
     this.emitState();
@@ -1153,33 +1188,78 @@ export class GameEngine {
     return r;
   };
 
-  // Tutorial progression
+  // Tutorial progression (5 crisp steps, progressively unlocking dock tabs)
+  private setTutorialStep(nextStep: number): void {
+    const s = this.currentState;
+    const before = getUnlockedDockTabs(s);
+    s.player.tutorialStep = nextStep;
+    const after = getUnlockedDockTabs(s);
+    for (const tabId of after) {
+      if (!before.has(tabId)) {
+        const label = DOCK_TAB_LABELS[tabId] ?? tabId;
+        this.events.emit('tab:unlocked', { tabId, label });
+        this.toast(`Unlocked: ${label}!`, 'good');
+      }
+    }
+  }
   advanceTutorial = () => {
     const p = this.currentState.player;
     if (p.tutorialDone) return;
-    p.tutorialStep += 1;
-    if (p.tutorialStep >= 7) {
+    const next = p.tutorialStep + 1;
+    if (next >= 5) {
+      p.tutorialStep = 5;
       p.tutorialDone = true;
+      p.allTabsUnlocked = true;
       p.spiritStones += 40;
       addItemToPlayer(this.currentState, 'qi_pill_minor', 2, true);
       addItemToPlayer(this.currentState, 'healing_salve', 2, true);
-      this.toast('Tutorial complete! Received starter gift: 40 stones, 2× Dew-Drop Qi Pill, 2× Healing Salve.', 'good');
+      this.toast('Prologue complete! Gift: +40 stones, 2× Dew-Drop Qi Pill, 2× Healing Salve. All panels unlocked!', 'good');
+      this.events.emit('world:callout', { x: p.x, y: p.y, text: 'All Panels Unlocked!', color: '#ffe082' });
       this.autosave();
+    } else {
+      this.setTutorialStep(next);
     }
     this.emitState();
   };
   skipTutorial = () => {
     const p = this.currentState.player;
     p.tutorialDone = true;
-    p.tutorialStep = 7;
+    p.allTabsUnlocked = true;
+    p.tutorialStep = 5;
+    this.toast('Guide skipped — all panels unlocked!', 'info');
     this.emitState();
+  };
+  unlockAllTabs = () => {
+    const p = this.currentState.player;
+    p.allTabsUnlocked = true;
+    this.toast('All interface panels unlocked.', 'info');
+    this.emitState();
+  };
+  notifyUiOpened = (modalId: string) => {
+    const p = this.currentState.player;
+    if (p.tutorialDone) return;
+    if (modalId === 'inventory' && p.tutorialStep === 3) {
+      this.setTutorialStep(4);
+      this.emitState();
+    } else if ((modalId === 'npcs' || modalId === 'market' || modalId === 'sect') && p.tutorialStep === 4) {
+      this.advanceTutorial();
+    }
+  };
+  claimGoal = (goalId: string) => {
+    const s = this.currentState;
+    const res = claimGoalReward(s, goalId);
+    this.toast(res.message, res.ok ? 'good' : 'warn');
+    if (res.ok) {
+      this.events.emit('world:callout', { x: s.player.x, y: s.player.y, text: 'Goal Fulfilled!', color: '#ffe082' });
+      this.autosave();
+    }
+    this.emitState();
+    return res;
   };
   notifyTutorialAction = (expectedStep: number) => {
     const p = this.currentState.player;
     if (!p.tutorialDone && p.tutorialStep === expectedStep) {
-      p.tutorialStep += 1;
-      if (p.tutorialStep >= 7) p.tutorialDone = true;
-      this.emitState();
+      this.advanceTutorial();
     }
   };
   getStats = () => computePlayerStats(this.currentState.player);

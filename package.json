@@ -1,6 +1,6 @@
 {
   "name": "lotus",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "description": "An ambitious, single-player, mobile-first 2D isometric Xianxia cultivation RPG inspired by systemic cultivation fiction.",

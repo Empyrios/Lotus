@@ -38,7 +38,16 @@
 - [x] Painted gongbi portrait system (8 cultivator portraits + 2 combat foe portraits), clickable Character Creation portrait gallery, and legacy `resolvePortraitArtId` mapping
 - [x] 8-variant smoothed terrain blending, atmospheric fog-of-war, ambient Qi motes, and layered depth-sorted 2.5D ink-wash scenery props (`scenery_pine`, `scenery_bamboo`, `scenery_mountain`, `scenery_ruin_pillar`, `scenery_spirit_lotus`)
 
-## Next Expansion Priorities
+## Completed (v1.0.0 — Full Polish, Progressive UX, Audio & Tactical Juice)
+
+- [x] Progressive dock feature unlocking (focused 6-button start expanding smoothly to all 12 tabs) & crisp 5-step guided prologue with pulsing highlights
+- [x] 10 Dao Goals across 3 chapters (`src/data/goals.ts`) with live reward claiming pill (`G`)
+- [x] Pure Web Audio API Xianxia soundscape (`src/ui/audio.ts`) with pentatonic plucks, combat SFX, ambience & mute toggles
+- [x] Smooth tile-by-tile A* walking animation, hover path preview trail, tap ripples, floating world callouts, foliage wind sway, seasonal tint wash & dry NPC spawn fixes
+- [x] Combat visual juice: floating HP/heal numbers, hit shake, crit flash, color-coded enemy intent badges, `[1]..[6]` hotkeys, `COUNTER!` highlights
+- [x] Gear stat comparison deltas (`ATK +6 ▲`), color-coded encounter tags, `Quick Start` preset, and global keyboard shortcuts (`E`/`Space`/`C`/`B`/`M`/`A`/`G`/`Esc`)
+
+## Post-1.0 Expansion Priorities
 
 - [ ] Expand handcrafted & procedural encounter library from ~25 to 150+ including multi-stage sect arcs, tournaments, and NPC-specific quests
 - [ ] Expand item/technique/enemy pools toward 300+ items and 150+ techniques covering all high-immortal tiers

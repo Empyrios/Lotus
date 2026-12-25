@@ -60,6 +60,8 @@ const MIGRATIONS: Record<number, MigrationFn> = {
         bountyLevel: typeof player['bountyLevel'] === 'number' ? player['bountyLevel'] : 0,
         poisonedNpcIds: Array.isArray(player['poisonedNpcIds']) ? player['poisonedNpcIds'] : [],
         blackmailNpcIds: Array.isArray(player['blackmailNpcIds']) ? player['blackmailNpcIds'] : [],
+        claimedGoalIds: Array.isArray(player['claimedGoalIds']) ? player['claimedGoalIds'] : [],
+        allTabsUnlocked: typeof player['allTabsUnlocked'] === 'boolean' ? player['allTabsUnlocked'] : Boolean(player['tutorialDone']),
       },
     };
   },

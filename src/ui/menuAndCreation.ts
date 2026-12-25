@@ -19,7 +19,7 @@ export function renderMainMenu(
 
   const card = h('div', { className: 'menu-card' }, [
     h('div', { className: 'menu-emblem' }, ['LOTUS']),
-    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Infinite Continent · v0.4']),
+    h('div', { className: 'menu-subtitle' }, ['Nine-Petal Infinite Continent · v1.0']),
     h('p', { className: 'menu-tagline' }, [
       'Begin as dust across a near-infinite streaming world of 9 regions, rival cultivators, ancient ruins, and unforgiving Heavenly Tribulations.',
     ]),
@@ -98,10 +98,26 @@ export function renderCharacterCreation(
     card.innerHTML = '';
     const back = h('button', { className: 'btn btn-sm' }, ['Back']);
     back.addEventListener('click', onCancel);
+    const quickStart = h('button', { className: 'btn btn-jade btn-sm' }, ['Quick Start']);
+    quickStart.addEventListener('click', () => {
+      engine.newGame({
+        name: name.trim() || 'Shen Yuan',
+        gender,
+        portrait: { ...portrait },
+        difficulty,
+        skipTutorial,
+        backgroundId,
+        spiritRootId,
+        constitutionId,
+        primaryPath,
+        seedLabel,
+      });
+      onCreated();
+    });
     card.appendChild(
       h('div', { className: 'row-flex', style: 'justify-content:space-between;' }, [
         h('h2', { className: 'modal-title', style: 'font-size:1.35em;' }, ['Forge Your Mortal Vessel']),
-        back,
+        h('div', { className: 'row-flex' }, [quickStart, back]),
       ]),
     );
 

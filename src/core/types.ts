@@ -865,6 +865,8 @@ export interface PlayerState {
   bountyLevel: number; // 0..10 righteous/demonic kill orders
   poisonedNpcIds: string[];
   blackmailNpcIds: string[];
+  claimedGoalIds?: string[];
+  allTabsUnlocked?: boolean;
   chronicle: string[];
   activeMission: SectMission | null;
   grotto: InnerGrottoState;
@@ -874,6 +876,7 @@ export interface SettingsState {
   textSize: 'normal' | 'large';
   animations: boolean;
   autosave: boolean;
+  soundMuted?: boolean;
 }
 
 export interface GameState {
@@ -933,4 +936,7 @@ export interface GameEvents {
   'combat:closed': CombatState;
   'auction:opened': AuctionState;
   'save:completed': SaveMeta;
+  'world:callout': { x: number; y: number; text: string; color?: string };
+  'breakthrough:done': { realm: RealmId; substage: Substage; isMajor: boolean };
+  'tab:unlocked': { tabId: string; label: string };
 }

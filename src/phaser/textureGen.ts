@@ -543,6 +543,23 @@ export function buildIsoTexturesFromNanoBanana(scene: Phaser.Scene): void {
         // Subtle atmospheric harmonization so tiles flow smoothly without harsh grid edges
         ctx.fillStyle = 'rgba(13, 21, 18, 0.16)';
         ctx.fillRect(cx - hw, cy - hh, TILE_W, TILE_H);
+        // Delicate painted white-jade wave crests on water tiles
+        if (terrain === 'water' && (v % 2 === 0)) {
+          ctx.strokeStyle = 'rgba(205, 240, 242, 0.24)';
+          ctx.lineWidth = 1.1;
+          ctx.beginPath();
+          ctx.moveTo(cx - 12 + (v * 2), cy - 2);
+          ctx.quadraticCurveTo(cx - 4 + (v * 2), cy - 6, cx + 6 + (v * 2), cy - 2);
+          ctx.stroke();
+        }
+        // Subtle bevel ambient occlusion on top inner edge
+        ctx.strokeStyle = 'rgba(255, 248, 224, 0.11)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(cx - hw + 2, cy);
+        ctx.lineTo(cx, cy - hh + 1);
+        ctx.lineTo(cx + hw - 2, cy);
+        ctx.stroke();
       } else {
         ctx.fillStyle = style.leftCliff;
         ctx.fillRect(cx - hw, cy - hh, TILE_W, TILE_H);

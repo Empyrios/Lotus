@@ -375,6 +375,25 @@ export function renderInventoryPanel(engine: GameEngine): HTMLElement {
         ]),
       ]);
 
+      // Auto-compare equippable item stats vs currently equipped slot item
+      if (inv.identified && def.slot && def.stats && !isEquipped) {
+        const curUid = p.equipment[def.slot];
+        const curInv = curUid ? p.inventory.find((i) => i.uid === curUid) : undefined;
+        const curDef = curInv ? getItemDef(curInv.itemId) : undefined;
+        const dRow = h('div', { className: 'row-flex', style: 'margin-top:5px;gap:6px;' });
+        const keys = ['atk', 'def', 'hp', 'qi', 'speed'] as const;
+        for (const k of keys) {
+          const nv = Math.round((def.stats[k] ?? 0) * (1 + inv.enhancement * 0.12));
+          const cv = curDef?.stats ? Math.round((curDef.stats[k] ?? 0) * (1 + (curInv?.enhancement ?? 0) * 0.12)) : 0;
+          const diff = nv - cv;
+          if (diff === 0) continue;
+          dRow.appendChild(h('span', { className: diff > 0 ? 'stat-delta-up' : 'stat-delta-down' }, [
+            `${k.toUpperCase()} ${diff > 0 ? `+${diff} ▲` : `${diff} ▼`}`,
+          ]));
+        }
+        if (dRow.children.length > 0) card.appendChild(dRow);
+      }
+
       const row = h('div', { className: 'row-flex spacer-top' });
       if (!inv.identified) {
         const appBtn = h('button', { className: 'btn btn-gold btn-sm' }, ['Appraise']);

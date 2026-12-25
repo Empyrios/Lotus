@@ -1,23 +1,25 @@
 # Lotus — Agent Handoff
 
-## Current State (v0.4.0)
+## Current State (v1.0.0)
 
-- **Live Website**: https://empyrios.github.io/Lotus/ (deployed via GitHub Actions on every push to `main`).
-- **Branch**: `main` (`https://github.com/Empyrios/Lotus`)
-- **Save Version**: `SAVE_VERSION = 3` (automatic migrations v1 → v2 → v3; optional `PortraitConfig.artId` is 100% backward compatible).
-- **Major v0.4.0 Additions (Graphical Fidelity Overhaul)**:
-  - **Painted Widescreen Scene Backgrounds** (`public/assets/backgrounds/`, `1280×720` JPEG): `bg_title.jpg` (Main Menu & Character Creation), `bg_combat_wild.jpg` (wild/human combat arena), `bg_combat_tribulation.jpg` (boss & Heavenly Tribulation arena), and `bg_encounter.jpg` (Encounter & Ruin Delve banner). Root-relative declarations live in `index.html` `<style>` so URLs resolve cleanly in both Vite dev and GitHub Pages builds.
-  - **Actual Full-Body 2D Character Sprites** (`public/assets/sprites/`, chroma-keyed `128×160` transparent PNGs): `char_player_male.png`, `char_player_female.png`, `char_npc_righteous.png`, `char_npc_demonic.png`, and `char_npc_wanderer.png`, composited with grounded soft shadows and Dao aura foot-rings in `src/phaser/textureGen.ts` (zero colored circle dots).
-  - **Actual Painted Gongbi Portraits & Gallery** (`public/assets/portraits/`, `256×256` JPEG): 8 cultivator portraits (`m_sword`, `m_jade`, `m_scholar`, `m_noble`, `m_demonic`, `m_elder`, `f_jade`, `f_demonic`) plus 2 enemy backdrops (`enemy_tribulation`, `enemy_wild`). Replaced the old SVG dropdown creator with a clickable **Painted Portrait Gallery** in `src/ui/menuAndCreation.ts` and deterministic `resolvePortraitArtId` fallback for legacy saves & NPCs.
-  - **Layered 2.5D Scenery Props & Smoother Terrain** (`src/phaser/textureGen.ts`, `src/phaser/WorldScene.ts`): 8 flipped/shifted tile variants per terrain with soft rim blending, atmospheric fog-of-war, ambient Qi motes, and painterly ink-wash scenery props (`scenery_pine`, `scenery_bamboo`, `scenery_mountain`, `scenery_ruin_pillar`, `scenery_spirit_lotus`) depth-sorted with characters and kept clear of player spawn & POIs.
+- **Live Website**: https://empyrios.github.io/Lotus/ (deployed automatically via GitHub Actions on push to `main`).
+- **Repository**: https://github.com/Empyrios/Lotus (homepage & description configured in GitHub About sidebar).
+- **Save Version**: `SAVE_VERSION = 3` (automatic migrations v1 → v2 → v3; all v0.4.0/v1.0.0 fields optional & backward compatible).
+- **Tests**: 7/7 test files, 19/19 Vitest tests passing (`npx.cmd tsc --noEmit`, `npm.cmd run validate-content`, `npm.cmd test`, `npm.cmd run build`).
 
-## Previous Milestones (v0.3.0)
+### Lotus v1.0.0 Highlights
+- **Progressive Feature Unlocking & 5-Step Guided Prologue** (`src/systems/goals.ts`, `src/ui/tutorial.ts`, `src/ui/app.ts`): New players start with a focused core dock (`Explore`, `Cultivate`, `Bag & Arts`, `Self`, `Center`, `Save`) and unlock `Activities`, `Map`, `NPCs`, `Market`, `Sect`, and `History` step-by-step with pulsing gold dock highlights and unlock chimes (`Skip & Unlock All` & Settings toggle available anytime).
+- **10 Dao Goals Across 3 Chapters** (`src/data/goals.ts`, `src/systems/goals.ts`): *Mortal Dust*, *Walking the Path*, and *Defying Heaven* milestones with real spirit stone, Dao insight, and item rewards, accessible via the live top-right Goal pill (`G` hotkey).
+- **Pure Web Audio Xianxia Soundscape** (`src/ui/audio.ts`): Synthesized pentatonic guzheng/qin plucks, singing bowls, sword slashes, crits, thunderclaps, unlock chords, footsteps, and soft mountain wind ambience (mute toggle in top HUD & Settings, zero external audio assets).
+- **Phaser 2.5D World Juice** (`src/phaser/WorldScene.ts`, `src/phaser/textureGen.ts`): Smooth tile-by-tile A* walking animation, hover path preview dots, tap ripples, floating world callouts (`+Qi`, `+Harvested!`, `BREAKTHROUGH!`), gentle breeze sway on pines & bamboo, subtle seasonal color wash, ambient fireflies/Qi motes, white-jade water crests, and dry-land NPC spawn safety.
+- **Juicy Tactical Combat & Gear Compare** (`src/ui/actionModals.ts`, `src/ui/characterPanels.ts`, `src/ui/styles.css`): Floating animated damage/heal numbers, screen shake & crit flash, color-coded enemy intent badges (`⚔ Attack` / `🛡 Guard`), `[1]..[6]` hotkey badges & glowing `COUNTER!` indicators, color-coded encounter choice tags (`REQ`, `CHECK %`, `⚔ Clash`), and green/red gear stat deltas (`ATK +6 ▲`).
+- **Quick Start & Keyboard Shortcuts**: One-click `Quick Start` in Character Creation plus `E`/`Space` (Explore), `C` (Cultivate), `B`/`I` (Bag), `M` (Map), `A` (Activities), `G` (Dao Goals), `Esc` (close modal), and `1`–`6` (combat techniques).
 
-- **Nano Banana 2.5D Sumi-e Ink-Pixel Art**: 14 terrain/POI PNGs in `public/assets/sprites/`.
-- **Near-Infinite Streaming Chunk World** (`src/systems/worldChunks.ts`): Deterministic `16×16` chunks, tiled Voronoi 9 regions, infinite rivers, cross-chunk A* pathfinding.
-- **Direct In-World Interaction** & **Ruthless *Reverend Insanity* Difficulty & Schemes**: catalyst-gated breakthroughs, true `Dao Fall` death + `substitute_doll` + `Beg & Forfeit`, Poison Tea, Blackmail, Frame Rival, Blood-Core Extraction, and Bounty hunters.
+### Prior Foundation (v0.1.0 – v0.4.0)
+- **Painted Gongbi 2D Art Suite**: 4 widescreen backdrops (`bg_title`, `bg_combat_wild`, `bg_combat_tribulation`, `bg_encounter`), 5 full-body chroma-keyed character sprites, 8 painted cultivator portraits + 2 combat foe portraits, 14 terrain/POI Nano Banana PNGs, and layered 2.5D scenery props.
+- **Near-Infinite Streaming Chunk World** (`src/systems/worldChunks.ts`): Deterministic `16×16` chunks, tiled Voronoi 9 regions, infinite ridge rivers, outward-scaling Danger/Qi, and cross-chunk A* pathfinding.
+- **Ruthless *Reverend Insanity* Systems**: Catalyst-gated breakthroughs, lethal `Dao Fall` death + `substitute_doll` + `Beg & Forfeit`, Poison Tea, Blackmail, Frame Rival, Blood-Core Extraction, Bounty hunters, 8 factions, Inner Grotto, Grand Auctions, Alchemy & Refinement.
 
-## Known Environment Notes
-
-- On Windows PowerShell 5.1, run `npm.cmd` / `npx.cmd` instead of `npm` / `npx`. Use `;` instead of `&&`.
-- Image generation quota (`RESOURCE_EXHAUSTED` 429) hit after 13 new gongbi assets (4 backgrounds, 4 full-body sprites, 5 direct portraits; 3 bust portraits + wanderer + 2 enemy portraits were cleanly derived from those full-res sources). When quota resets (~5h from 2026-12-23T20:13Z), optional future upgrades: dedicated painted `f_sword`, `f_jade`, `m_rogue` portraits, `enemy_beast`, and painted `prop_*` / `terrain_desert` / `terrain_swamp` PNGs.
+## Environment Notes
+- On Windows PowerShell 5.1, always run `npm.cmd` and `npx.cmd`, and chain with `;` instead of `&&`.
+- Image generation hit HTTP 429/503 cooldown on 2026-12-25; optional future art replacements can drop straight into `public/assets/sprites/` & `public/assets/portraits/` when quota resets.

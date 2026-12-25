@@ -448,13 +448,26 @@ export function renderSaveSettingsPanel(engine: GameEngine, onReturnMenu: () => 
     engine.events.emit('state:changed', s);
   });
 
+  const soundBtn = h('button', { className: 'btn btn-sm' }, [
+    `Sound: ${s.settings.soundMuted ? 'Muted' : 'On'}`,
+  ]);
+  soundBtn.addEventListener('click', () => {
+    s.settings.soundMuted = !s.settings.soundMuted;
+    engine.events.emit('state:changed', s);
+  });
+
+  const unlockBtn = h('button', { className: 'btn btn-jade btn-sm', disabled: Boolean(s.player.allTabsUnlocked) }, [
+    s.player.allTabsUnlocked ? 'All Panels Unlocked ✓' : 'Unlock All Dock Tabs',
+  ]);
+  unlockBtn.addEventListener('click', () => engine.unlockAllTabs());
+
   const menuBtn = h('button', { className: 'btn btn-danger btn-sm' }, ['Return to Main Menu']);
   menuBtn.addEventListener('click', onReturnMenu);
 
   body.appendChild(
     h('div', { className: 'card' }, [
       h('div', { className: 'card-title' }, ['Data & Preferences']),
-      h('div', { className: 'row-flex spacer-top' }, [exportBtn, textBtn, menuBtn]),
+      h('div', { className: 'row-flex spacer-top' }, [exportBtn, textBtn, soundBtn, unlockBtn, menuBtn]),
     ]),
   );
   return body;

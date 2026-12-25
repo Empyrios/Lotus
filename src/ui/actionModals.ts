@@ -1,11 +1,19 @@
 import type { GameEngine } from '../core/gameState';
 import { ENCOUNTER_MAP } from '../data/encounters';
 import { getItemDef } from '../data/items';
+import { getPathMultiplier } from '../data/paths';
 import { formatRealmLabel } from '../data/realms';
 import { getTechniqueDef } from '../data/techniques';
 import { checkChoiceRequirements } from '../systems/encounters';
+import { audio } from './audio';
 import { bar, esc, h } from './helpers';
 import { renderEnemyPortraitHtml, renderPortraitSvg } from './portraitGen';
+
+// Track combat HP deltas across renders to spawn floating damage/heal popups & shake hits
+let lastCombatId: string | null = null;
+let lastPlayerHp = 0;
+let lastEnemyHp = 0;
+let lastTurnSeen = 0;
 
 export function renderEncounterModal(engine: GameEngine): HTMLElement {
   const s = engine.currentState;
@@ -31,14 +39,14 @@ export function renderEncounterModal(engine: GameEngine): HTMLElement {
       ]),
     );
     const done = h('button', { className: 'btn btn-gold spacer-top' }, ['Continue Journey']);
-    done.addEventListener('click', () => engine.closeEncounter());
+    done.addEventListener('click', () => { audio.play('click'); engine.closeEncounter(); });
     body.appendChild(done);
   } else {
     if (active.involvedNpcId) {
       const npc = s.npcs.find((n) => n.id === active.involvedNpcId);
       if (npc) {
         const pv = h('div');
-        pv.innerHTML = renderPortraitSvg(npc.portrait, { gender: npc.gender, path: npc.path, realm: npc.realm, size: 54 });
+        pv.innerHTML = renderPortraitSvg(npc.portrait, { gender: npc.gender, path: npc.path, alignment: npc.alignment, realm: npc.realm, size: 54 });
         body.appendChild(
           h('div', { className: 'card npc-header', style: 'margin-bottom:10px;border-color:var(--gold);' }, [
             pv,
@@ -63,17 +71,27 @@ export function renderEncounterModal(engine: GameEngine): HTMLElement {
     for (const ch of def?.choices ?? []) {
       const check = checkChoiceRequirements(s, ch);
       const btn = h('button', {
-        className: 'btn',
+        className: 'btn choice-btn',
         style: 'text-align:left;padding:10px 12px;',
         disabled: !check.ok,
       });
-      const sub = !check.ok
-        ? `<div class="muted" style="color:var(--cinnabar)">${esc(check.hint ?? 'Locked')}</div>`
-        : ch.attrCheck
-          ? `<div class="muted" style="color:var(--jade-accent)">Check: ${esc(ch.attrCheck)} (${Math.round((ch.successChance ?? 0.5) * 100)}% base)</div>`
-          : '';
-      btn.innerHTML = `<div>${esc(ch.label)}</div>${sub}`;
-      btn.addEventListener('click', () => engine.chooseEncounterOption(ch.id));
+      const badges: string[] = [];
+      if (!check.ok) {
+        badges.push(`<span class="choice-tag tag-locked">Locked: ${esc(check.hint ?? 'Req')}</span>`);
+      } else {
+        if (ch.attrCheck) {
+          const pct = Math.round((ch.successChance ?? 0.5) * 100);
+          badges.push(`<span class="choice-tag tag-check">${esc(ch.attrCheck.toUpperCase())} ${pct}%</span>`);
+        }
+        if (ch.req?.minStones && ch.req.minStones > 0) {
+          badges.push(`<span class="choice-tag tag-cost">Req ${ch.req.minStones}◈</span>`);
+        }
+        if (ch.outcomes[0]?.triggerCombatEnemyId || ch.outcomes[0]?.triggerNpcCombat) {
+          badges.push(`<span class="choice-tag tag-locked">⚔ Clash</span>`);
+        }
+      }
+      btn.innerHTML = `<div class="choice-btn-row"><span>${esc(ch.label)}</span><span class="row-flex" style="gap:4px;">${badges.join('')}</span></div>`;
+      btn.addEventListener('click', () => { audio.play('click'); engine.chooseEncounterOption(ch.id); });
       list.appendChild(btn);
     }
     body.appendChild(list);
@@ -90,8 +108,38 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
   const p = c.player;
   const e = c.enemy;
 
+  // Detect HP deltas & play crisp combat SFX on turn advance
+  let playerDelta = 0;
+  let enemyDelta = 0;
+  let turnChanged = false;
+  if (lastCombatId !== c.id) {
+    lastCombatId = c.id;
+    lastPlayerHp = p.hp;
+    lastEnemyHp = e.hp;
+    lastTurnSeen = c.turn;
+  } else if (c.turn !== lastTurnSeen || p.hp !== lastPlayerHp || e.hp !== lastEnemyHp) {
+    playerDelta = p.hp - lastPlayerHp;
+    enemyDelta = e.hp - lastEnemyHp;
+    turnChanged = true;
+    lastPlayerHp = p.hp;
+    lastEnemyHp = e.hp;
+    lastTurnSeen = c.turn;
+    const latest = c.log[c.log.length - 1];
+    if (latest?.tone === 'crit') audio.play('crit');
+    else if (c.kind === 'tribulation' && playerDelta < 0) audio.play('thunder');
+    else if (playerDelta > 0) audio.play('heal');
+    else if (enemyDelta < 0 || playerDelta < 0) audio.play('slash');
+    else audio.play('defend');
+  }
+
+  // Classify intent visually for smarter tactical play
+  const intentRaw = e.intent ?? 'Strike';
+  const isGuardIntent = /guard|shield|ward|defend|veil|mist/i.test(intentRaw);
+  const intentClass = isGuardIntent ? 'intent-guard' : 'intent-attack';
+  const intentLabel = isGuardIntent ? `🛡 ${intentRaw}` : `⚔ ${intentRaw}`;
+
   const backdrop = h('div', { className: 'modal-backdrop' });
-  const panel = h('div', { className: 'modal-panel' });
+  const panel = h('div', { className: `modal-panel ${turnChanged && (playerDelta < -p.maxHp * 0.14 || enemyDelta < -e.maxHp * 0.25) ? 'shake-hit' : ''}` });
   panel.appendChild(
     h('div', { className: 'modal-header' }, [
       h('h3', { className: 'modal-title' }, [
@@ -99,7 +147,7 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
           ? `Heavenly Tribulation · Wave ${c.tribulationWave}/${c.tribulationTotalWaves}`
           : `Turn ${c.turn} · ${c.kind === 'spar' ? 'Friendly Spar' : 'Life-and-Death Clash'}`,
       ]),
-      h('span', { className: 'badge rarity-heaven' }, [e.intent ? `Foe: ${e.intent}` : 'Ongoing']),
+      h('span', { className: `intent-badge ${intentClass}` }, [`Foe: ${intentLabel}`]),
     ]),
   );
 
@@ -107,8 +155,16 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
   const arenaBg = c.kind === 'tribulation' || e.isBoss ? 'combat-bg-tribulation' : 'combat-bg-wild';
   const arena = h('div', { className: `combat-arena ${arenaBg}` });
 
-  const renderUnit = (u: typeof p, isPlayer: boolean) => {
-    const unit = h('div', { className: 'combat-unit' });
+  const renderUnit = (u: typeof p, isPlayer: boolean, deltaHp: number) => {
+    const unitCls = `combat-unit ${deltaHp < 0 ? 'shake-hit' : ''} ${deltaHp < -u.maxHp * 0.22 ? 'flash-crit' : ''}`;
+    const unit = h('div', { className: unitCls });
+    if (deltaHp !== 0) {
+      const pop = h('div', { className: `float-dmg ${deltaHp > 0 ? 'float-heal' : 'float-hurt'}` }, [
+        deltaHp > 0 ? `+${deltaHp}` : `${deltaHp}`,
+      ]);
+      unit.appendChild(pop);
+    }
+
     const realmTxt = !isPlayer && u.concealed && !u.scoutedByPlayer
       ? 'Concealed Realm (?)'
       : formatRealmLabel(u.realm, u.substage);
@@ -158,8 +214,8 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
     return unit;
   };
 
-  arena.appendChild(renderUnit(p, true));
-  arena.appendChild(renderUnit(e, false));
+  arena.appendChild(renderUnit(p, true, playerDelta));
+  arena.appendChild(renderUnit(e, false, enemyDelta));
   body.appendChild(arena);
 
   // Combat log
@@ -175,34 +231,43 @@ export function renderCombatModal(engine: GameEngine): HTMLElement {
   if (c.result !== 'ongoing') {
     const resCard = h('div', { className: 'card', style: 'border-color:var(--gold);' }, [
       h('div', { className: 'card-title' }, [
-        c.result === 'victory' ? 'Victory!' : c.result === 'escaped' ? 'Escaped Safely' : 'Defeated',
+        c.result === 'victory' ? '★ Victory!' : c.result === 'escaped' ? 'Escaped Safely' : 'Defeated',
       ]),
       ...(c.rewardsSummary ?? []).map((r) => h('div', { className: 'muted' }, [r])),
     ]);
     const close = h('button', { className: 'btn btn-gold spacer-top' }, ['Return to World']);
-    close.addEventListener('click', () => engine.closeCombat());
+    close.addEventListener('click', () => {
+      audio.play(c.result === 'victory' ? 'pluck_good' : 'click');
+      lastCombatId = null;
+      engine.closeCombat();
+    });
     resCard.appendChild(close);
     body.appendChild(resCard);
   } else {
     const tGrid = h('div', { className: 'tech-grid' });
-    const strikeBtn = h('button', { className: 'btn btn-gold' }, ['Plain Strike (0 Qi)']);
+    const strikeBtn = h('button', { className: 'btn btn-gold' }, ['[Space] Plain Strike (0 Qi)']);
     strikeBtn.addEventListener('click', () => engine.combatAction({ type: 'strike' }));
     tGrid.appendChild(strikeBtn);
 
-    const defBtn = h('button', { className: 'btn btn-jade' }, ['Guard (+Qi)']);
+    const defBtn = h('button', { className: 'btn btn-jade' }, ['Guard (+14% Qi)']);
     defBtn.addEventListener('click', () => engine.combatAction({ type: 'defend' }));
     tGrid.appendChild(defBtn);
 
-    for (const tid of p.techniques) {
+    p.techniques.forEach((tid, idx) => {
       const t = getTechniqueDef(tid);
-      if (!t || t.kind === 'passive') continue;
+      if (!t || t.kind === 'passive') return;
       const cd = p.cooldowns[tid] ?? 0;
       const disabled = cd > 0 || p.qi < t.qiCost;
-      const b = h('button', { className: 'btn btn-sm', disabled });
-      b.innerHTML = `<div><strong>${esc(t.name)}</strong></div><div class="muted">${t.qiCost} Qi${cd > 0 ? ` · CD ${cd}` : ''}</div>`;
+      const mult = getPathMultiplier(t.path, e.path);
+      const isCounter = t.kind === 'attack' && mult > 1.05;
+      const kindTag = t.kind === 'attack' || t.kind === 'control' || t.kind === 'forbidden'
+        ? `×${t.power.toFixed(1)}`
+        : t.kind.toUpperCase();
+      const b = h('button', { className: `btn btn-sm tech-btn ${isCounter ? 'tech-counter' : ''}`, disabled });
+      b.innerHTML = `<div class="tech-btn-top"><span class="hotkey-badge">${idx + 1}</span><strong>${esc(t.name)}</strong></div><div class="muted">${esc(kindTag)} · ${t.qiCost} Qi${cd > 0 ? ` · CD ${cd}` : ''}${isCounter ? ' <span class="counter-badge">COUNTER!</span>' : ''}</div>`;
       b.addEventListener('click', () => engine.combatAction({ type: 'technique', techniqueId: tid }));
       tGrid.appendChild(b);
-    }
+    });
     body.appendChild(tGrid);
 
     const utilRow = h('div', { className: 'row-flex spacer-top' });
@@ -250,6 +315,7 @@ export function renderAuctionModal(engine: GameEngine): HTMLElement {
       (() => {
         const x = h('button', { className: 'btn btn-sm' }, ['Close']);
         x.addEventListener('click', () => {
+          audio.play('click');
           s.activeAuction = null;
           engine.events.emit('state:changed', s);
         });
@@ -275,11 +341,11 @@ export function renderAuctionModal(engine: GameEngine): HTMLElement {
             const b = h('button', { className: 'btn btn-gold btn-sm', disabled: s.player.spiritStones < bidVal }, [
               `Bid ${bidVal}`,
             ]);
-            b.addEventListener('click', () => engine.bidAuction(bidVal));
+            b.addEventListener('click', () => { audio.play('click'); engine.bidAuction(bidVal); });
             row.appendChild(b);
           }
           const pass = h('button', { className: 'btn btn-jade btn-sm' }, ['Strike Gavel / Next Lot']);
-          pass.addEventListener('click', () => engine.nextAuctionLot());
+          pass.addEventListener('click', () => { audio.play('pluck_good'); engine.nextAuctionLot(); });
           row.appendChild(pass);
           return row;
         })(),
